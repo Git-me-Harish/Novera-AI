@@ -44,12 +44,7 @@ The system is production-ready with JWT authentication, email verification, role
 
 | Service | URL |
 |---|---|
-| Frontend | `https://novera-frontend.onrender.com` |
-| Backend API | `https://novera-backend.onrender.com` |
-| API Docs (Swagger) | `https://novera-backend.onrender.com/api/docs` |
-| API Docs (ReDoc) | `https://novera-backend.onrender.com/api/redoc` |
-
-> **Note:** Render free-tier services spin down after 15 minutes of inactivity. First request may take 30–60 seconds to cold start.
+| Web app and API | Render service `novera` (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)) |
 
 ---
 
@@ -513,41 +508,15 @@ curl -X POST https://novera-backend.onrender.com/api/v1/chat \
 
 ## Deployment
 
-### Render (Current — Production)
+### Render (production)
 
-The application is deployed on Render using separate services for the backend, frontend, PostgreSQL, and Redis.
+Production runs from the `main` branch as one Render Blueprint (`render.yaml`):
+PostgreSQL 16 with pgvector, Redis, and one Docker web service that serves the
+API, the web app and the document worker, with a persistent disk for uploads.
+Migrations run on every start, and a push to `main` deploys only after CI passes.
 
-**Backend (Web Service)**
-
-| Setting | Value |
-|---|---|
-| Root Directory | `backend` |
-| Build Command | `pip install -r requirements.txt` |
-| Start Command | `uvicorn app.main:app --host 0.0.0.0 --port $PORT` |
-| Environment | Set all variables from `backend/.env` |
-
-After first deploy, run the migration:
-```bash
-# Via Render Shell or one-off job
-alembic upgrade head
-```
-
-**Frontend (Static Site)**
-
-| Setting | Value |
-|---|---|
-| Root Directory | `frontend` |
-| Build Command | `npm install && npm run build` |
-| Publish Directory | `dist` |
-| Environment | `VITE_API_BASE_URL=<backend_url>` |
-
-**Database**
-
-Create a Render PostgreSQL instance, enable the `pgvector` extension, and set `DATABASE_URL` in the backend service.
-
-**Redis**
-
-Create a Render Redis instance and set `REDIS_URL` in the backend service.
+Branches, releases and the step-by-step Render setup are in
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ---
 
