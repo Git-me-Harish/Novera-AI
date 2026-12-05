@@ -69,6 +69,7 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     container_name: novera_backend
+    user: novera
     # FIX: alembic.ini was using script_location = backend/alembic
     # which is the repo-root-relative path.  Inside the Docker image
     # everything from backend/ lands directly in /app, so we must
@@ -124,6 +125,7 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     container_name: novera_document_worker
+    user: novera
     command: python -m app.workers.document_worker
     env_file:
       - .env

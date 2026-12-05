@@ -16,3 +16,16 @@
 **/.vscode
 **/.idea
 **/*.swp
+**/.env.*
+!**/.env.example
+
+# Customer documents and anything derived from them never go into an image.
+**/data/
+**/*inventory*.csv
+backend/evals/test_evals/
+backend/test_data/
+artifacts/
+backend/logs/
+frontend/dist/
+frontend/e2e/.report/
+frontend/test-results/
