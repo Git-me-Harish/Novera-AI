@@ -167,7 +167,12 @@ export default function ChatPage() {
           role: 'assistant',
           content: response.answer,
           timestamp: new Date().toISOString(),
-          metadata: { sources: response.sources, confidence: response.confidence, citations: response.citations },
+          metadata: {
+            sources: response.sources,
+            confidence: response.confidence,
+            citations: response.citations,
+            grounding: response.grounding ?? null,
+          },
         },
       ]);
       setSuggestions(response.suggestions ?? []);

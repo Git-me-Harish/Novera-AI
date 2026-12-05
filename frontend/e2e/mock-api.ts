@@ -7,7 +7,7 @@
 import type { Page, Route } from '@playwright/test';
 import {
   AI_PROVIDERS, AI_SETTINGS, ANSWER, AUDIT, CHUNKS, CONVERSATIONS, DOCUMENTS, INVITATIONS, MEMBERS, MESSAGES,
-  SOURCES, USAGE, USERS, customization,
+  SOURCES, USAGE, USERS, customization, GROUNDED,
 } from './fixtures';
 
 export interface MockOptions {
@@ -18,6 +18,8 @@ export interface MockOptions {
   /** Delay for POST /chat, to observe the working state. */
   chatDelayMs?: number;
   empty?: boolean;
+  /** Overrides POST /chat's answer, grounding and confidence. */
+  chatReply?: { answer?: string; grounding?: unknown; confidence?: string };
 }
 
 export interface MockState {
@@ -144,7 +146,9 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         state.conversations.unshift({ ...CONVERSATIONS[0], id, title: query.slice(0, 60), is_pinned: false, message_count: 2 });
       }
       return json(route, {
-        answer: ANSWER, conversation_id: id, sources: SOURCES, citations: [], confidence: 'high', status: 'success',
+        answer: options.chatReply?.answer ?? ANSWER, conversation_id: id, sources: SOURCES, citations: [],
+        confidence: options.chatReply?.confidence ?? 'high', status: 'success',
+        grounding: options.chatReply?.grounding ?? GROUNDED,
         suggestions: ['What happens if a member misses two meetings?', 'Who approves a group loan?'],
         metadata: { chunks_used: 2, searched_documents: true },
       });

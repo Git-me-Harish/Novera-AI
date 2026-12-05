@@ -1,8 +1,8 @@
 import { memo, useCallback, useMemo, useRef, useState, type AnchorHTMLAttributes } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { AlertTriangle, Check, ChevronDown, ChevronUp, Copy } from 'lucide-react';
-import type { ChatMessage, Source } from '../../services/api';
+import { AlertTriangle, Check, ChevronDown, ChevronUp, Copy, Info, ShieldCheck } from 'lucide-react';
+import type { ChatMessage, Grounding, Source } from '../../services/api';
 import { IconButton, cn } from '../../ui';
 import { CITE_PREFIX, citedNumbers, linkCitations } from './citations';
 import { SourceCard } from './SourceCard';
@@ -25,6 +25,31 @@ function CitationChip({ number, source, onActivate }: { number: number; source?:
   );
 }
 
+/**
+ * How the answer was verified. Every statement in a document answer is checked
+ * against the passage it cites before it is shown; this makes that visible.
+ */
+function Verification({ grounding }: { grounding: Grounding }) {
+  const checked = grounding.sources_checked ?? 0;
+  const complete = !grounding.doubtful;
+  const label = complete
+    ? `Checked against ${checked} source${checked === 1 ? '' : 's'}`
+    : 'Partly checked';
+  const detail = complete
+    ? 'Every statement in this answer was checked against the passage it cites.'
+    : 'Some statements could not be fully confirmed against their sources. Open the sources to review them.';
+  return (
+    <span
+      className="inline-flex min-h-8 items-center gap-1.5 px-2 font-mono text-label uppercase text-ink-muted"
+      title={detail}
+    >
+      <ShieldCheck className={cn('h-3.5 w-3.5', complete ? 'text-success' : 'text-warning')} aria-hidden />
+      {label}
+      <span className="sr-only">. {detail}</span>
+    </span>
+  );
+}
+
 function UserMessage({ content }: { content: string }) {
   return (
     <div className="flex justify-end">
@@ -38,7 +63,11 @@ function UserMessage({ content }: { content: string }) {
 function AssistantMessage({ message }: { message: ChatMessage }) {
   const sources = (message.metadata?.sources ?? []) as Source[];
   const isError = Boolean(message.metadata?.error);
-  const abstained = message.content.startsWith(ABSTAIN_PREFIX);
+  const grounding = message.metadata?.grounding ?? null;
+  const abstained = message.content.startsWith(ABSTAIN_PREFIX)
+    || grounding?.verdict === 'abstained' || grounding?.verdict === 'ungrounded';
+  const verified = !isError && (grounding?.verdict === 'grounded' || grounding?.verdict === 'repaired');
+  const removed = grounding?.verdict === 'repaired' ? grounding.removed ?? 0 : 0;
   const cited = useMemo(() => new Set(citedNumbers(message.content)), [message.content]);
   const markdown = useMemo(() => linkCitations(message.content), [message.content]);
   const [showSources, setShowSources] = useState(false);
@@ -95,6 +124,15 @@ function AssistantMessage({ message }: { message: ChatMessage }) {
         </ReactMarkdown>
       </div>
 
+      {removed > 0 && (
+        <p className="mt-3 flex items-start gap-1.5 text-caption text-ink-muted">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+          {removed === 1
+            ? 'One statement was removed because the sources do not support it.'
+            : `${removed} statements were removed because the sources do not support them.`}
+        </p>
+      )}
+
       <div className="mt-4 flex flex-wrap items-center gap-1">
         {sources.length > 0 && (
           <button
@@ -107,6 +145,7 @@ function AssistantMessage({ message }: { message: ChatMessage }) {
             {showSources ? <ChevronUp className="h-3.5 w-3.5" aria-hidden /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden />}
           </button>
         )}
+        {verified && grounding && <Verification grounding={grounding} />}
         <IconButton label={copied ? 'Copied' : 'Copy answer'} size="sm" onClick={copy}
           className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100">
           {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}

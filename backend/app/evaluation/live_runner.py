@@ -26,7 +26,7 @@ from app.services.ai.pricing import estimate_cost
 from app.services.generation.chat_service import chat_service
 from app.services.generation.conversation_manager import InMemoryConversationStore
 
-_ABSTENTION_REASONS = {"insufficient_context", "output_guardrail_rejected", "blocked"}
+_ABSTENTION_REASONS = {"insufficient_context", "ungrounded", "output_guardrail_rejected", "blocked"}
 _FAILURE_REASONS = {"provider_unavailable", "error"}
 
 
@@ -119,10 +119,24 @@ async def collect_predictions(
     examples: list[GoldenExample],
     *,
     include_content: bool = False,
+    platform_model: bool = False,
+    pace_seconds: float = 0.0,
 ) -> list[dict[str, Any]]:
-    """Run every golden example through the production chat path once."""
+    """Run every golden example through the production chat path once.
+
+    ``platform_model`` answers with the platform model even when the tenant
+    configured its own (and its own API key), so a run measures and bills
+    the configuration under test.
+    """
+    from app.services.ai.registry import platform_chain
+
+    chain_override = platform_chain() if platform_model else None
     predictions = []
-    for example in examples:
+    for position, example in enumerate(examples):
+        if pace_seconds and position:
+            # Trial provider keys allow ~10 calls a minute; pacing keeps
+            # rate limits from being scored as quality failures.
+            await asyncio.sleep(pace_seconds)
         started = time.perf_counter()
         prediction: dict[str, Any] = {
             "id": example.id,
@@ -170,6 +184,9 @@ async def collect_predictions(
                     return_evidence=True,
                     # Real chat path, but nothing written to the tenant's history.
                     store=InMemoryConversationStore(),
+                    chain_override=chain_override,
+                    # Suggestions are not evaluated; skip their model call.
+                    background_suggestions=False,
                 )
                 await db.rollback()
             evidence = result.get("evidence", {})
@@ -190,6 +207,12 @@ async def collect_predictions(
             prediction["generation_latency_ms"] = evidence.get("generation_latency_ms", 0.0)
             prediction["answer"] = result.get("answer", "")
             prediction["validation"] = evidence.get("validation", {})
+            prediction["grounding"] = result.get("grounding")
+            prediction["confidence"] = result.get("confidence")
+            verifier_usage = evidence.get("verifier_usage") or {}
+            prediction["verifier_cost_usd"] = (
+                estimate_cost(evidence.get("verifier_model"), verifier_usage) or 0.0 if verifier_usage else 0.0
+            )
             prediction["searched_documents"] = evidence.get("should_search")
             finish_reason = evidence.get("finish_reason")
             prediction["finish_reason"] = finish_reason
@@ -222,6 +245,8 @@ async def _cli_async(args: argparse.Namespace) -> int:
         predictions = await collect_predictions(
             examples,
             include_content=args.include_content,
+            platform_model=args.platform_model,
+            pace_seconds=args.pace_seconds,
         )
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -229,6 +254,8 @@ async def _cli_async(args: argparse.Namespace) -> int:
         for prediction in predictions:
             handle.write(json.dumps(prediction, ensure_ascii=False) + "\n")
     print(f"Recorded {len(predictions)} predictions to {output}")
+    spend = sum(float(p.get("estimated_cost_usd") or 0) + float(p.get("verifier_cost_usd") or 0) for p in predictions)
+    print(f"Estimated answering + verification cost: ${spend:.4f}")
     return 0 if not any(p.get("error") for p in predictions) else 1
 
 
@@ -240,6 +267,15 @@ def main() -> int:
         "--include-content",
         action="store_true",
         help="Include retrieved text in the protected artifact for faithfulness evaluation",
+    )
+    parser.add_argument(
+        "--pace-seconds", type=float, default=0.0,
+        help="Pause between questions (respect trial-key rate limits)",
+    )
+    parser.add_argument(
+        "--platform-model",
+        action="store_true",
+        help="Answer with the platform model even if the tenant configured its own",
     )
     parser.add_argument(
         "--retrieval-only",

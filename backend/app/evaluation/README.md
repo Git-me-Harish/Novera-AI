@@ -88,6 +88,32 @@ python -m app.evaluation.runner `
   --min-faithfulness 0.90 --min-citation-recall 0.95 --max-p95-latency-ms 2000
 ```
 
+Recorder options:
+
+- `--platform-model` answers with the platform model even when the tenant
+  configured its own model and key, so a run measures (and bills) the
+  configuration under test rather than a tenant's account.
+- `--pace-seconds N` pauses between questions. Trial and free-tier provider
+  keys enforce per-minute limits; pacing keeps a rate limit from being scored
+  as a quality failure.
+
+The judge prints the tokens and estimated cost of the calls it made
+(configure `LLM_PRICING`). Use a judge model different from the answering
+model, run it with `--concurrency 1` on rate-limited keys, and judge every run
+you compare with the same judge model.
+
+## Answer grounding (verify before show)
+
+Every document answer is checked claim by claim before it is shown
+(`app/services/generation/grounding.py`): citation numbers must exist; every
+figure, amount, period and unit must appear in the cited passage text (not its
+page header); enough of the claim's words must appear there; and negation must
+match. Failed claims are removed; an answer that cannot stand without them is
+withdrawn (`finish_reason="ungrounded"`). Doubtful claims (paraphrase, possible
+negation flip, no citation) go to one model check when `GROUNDING_VERIFIER` is
+`doubtful` (default) or `all`. Predictions record the per-claim report under
+`validation` and the summary under `grounding`.
+
 `answer_correctness` (reference key facts covered, zero on contradiction) and
 `faithfulness` (claims supported by the cited evidence) are judged metrics and
 are the ones gated. `answer_token_f1` and `faithfulness_baseline` are lexical

@@ -242,7 +242,22 @@ export interface ChatMessage {
     citations?: any[];
     error?: boolean;
     reformulated_query?: string;
+    grounding?: Grounding | null;
   };
+}
+
+/** How the answer was checked against its sources before it was shown. */
+export interface Grounding {
+  verdict: 'grounded' | 'repaired' | 'abstained' | 'ungrounded' | 'not_applicable';
+  facts?: number;
+  supported?: number;
+  doubtful?: number;
+  /** Statements removed because the sources did not support them. */
+  removed?: number;
+  /** The answer covers only part of the question. */
+  partial?: boolean;
+  sources_checked?: number;
+  verifier?: 'model' | 'unavailable' | null;
 }
 
 export interface ChatRequest {
@@ -271,6 +286,7 @@ export interface ChatResponse {
   confidence: string;
   status: string;
   suggestions?: string[];
+  grounding?: Grounding | null;
   metadata: {
     chunks_used?: number;
     tokens?: any;

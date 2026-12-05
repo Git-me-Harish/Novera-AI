@@ -22,9 +22,11 @@ from app.services.retrieval.query_processor import query_processor
 from app.services.generation.suggestion_service import suggestion_service
 from app.services.generation.semantic_cache import semantic_cache
 from app.services.embedding.embedding_service import embedding_service
+from app.core.config import settings
 from app.core.rag_trace import get_current_trace, hash_value
 from app.services.generation.llm_service import INSUFFICIENT_CONTEXT_ANSWER
-from app.services.ai.registry import ChatChain, chat_chain_for
+from app.services.ai.registry import ChatChain, chat_chain_for, utility_chain
+from app.services.generation.grounding import grade_confidence, verify_answer
 from app.services.ai.pricing import estimate_cost
 from app.services.ai.types import ProviderNotConfigured
 
@@ -82,6 +84,8 @@ class ChatService:
         use_semantic_cache: bool = True,
         return_evidence: bool = False,
         store: Optional[ConversationStoreProtocol] = None,
+        chain_override: Optional[ChatChain] = None,
+        background_suggestions: bool = True,
     ) -> dict[str, Any]:
         """Answer one chat turn.
 
@@ -89,6 +93,8 @@ class ChatService:
         ``evidence`` so offline evaluation scores this exact code path.
         ``store`` defaults to the durable PostgreSQL store; evaluation passes an
         in-memory one so golden-set runs never write into a tenant's history.
+        ``chain_override`` pins the answering model (evaluation only), so a run
+        measures and bills the model under test, not a tenant's own key.
         """
         from app.core.config import settings
         import time
@@ -114,7 +120,7 @@ class ChatService:
         # Resolve the tenant's model chain once; every generation in this
         # request (answer, rejection message, cache key) uses the same one.
         try:
-            chain = await chat_chain_for(db, organization_id)
+            chain = chain_override or await chat_chain_for(db, organization_id)
         except ProviderNotConfigured as exc:
             logger.error(str(exc))
             chain = None
@@ -333,7 +339,8 @@ class ChatService:
             generation_result = {
                 "answer": answer,
                 "citations": citations,
-                "confidence": "high",
+                "confidence": semantic_cached_response.get("confidence", "medium"),
+                "grounding": semantic_cached_response.get("grounding"),
                 "cache_hit": True,
                 "finish_reason": "semantic_cache",
                 "usage": {
@@ -364,6 +371,7 @@ class ChatService:
                     history=full_history,
                     context_summary=conv_context.get_context_summary(),
                     is_conversational=not should_search,
+                    retrieval_confidence=retrieval_metadata.get("retrieval_confidence"),
                 )
                 answer = generation_result["answer"]
                 citations = generation_result["citations"]
@@ -419,6 +427,10 @@ class ChatService:
             and not generation_result.get("cache_hit", False)
             and generation_result.get("finish_reason") == "stop"
             and citations
+            # Reuse only answers verified in full; a repaired or doubtful
+            # answer is regenerated next time rather than replayed.
+            and (generation_result.get("grounding") or {}).get("verdict") == "grounded"
+            and not (generation_result.get("grounding") or {}).get("doubtful")
         ):
             try:
                 await semantic_cache.store(
@@ -432,6 +444,8 @@ class ChatService:
                     answer=answer,
                     sources=sources,
                     citations=citations,
+                    confidence=generation_result.get("confidence", "medium"),
+                    grounding=generation_result.get("grounding"),
                 )
             except Exception as e:
                 logger.warning(f"Semantic cache write skipped: {type(e).__name__}")
@@ -460,17 +474,18 @@ class ChatService:
         except Exception:
             suggestions = []
 
-        try:
-            asyncio.get_running_loop().create_task(
-                suggestion_service.generate_suggestions(
-                    last_query=query,
-                    last_response=answer,
-                    context_summary=conv_context.get_context_summary(),
-                    sources=sources,
+        if background_suggestions:
+            try:
+                asyncio.get_running_loop().create_task(
+                    suggestion_service.generate_suggestions(
+                        last_query=query,
+                        last_response=answer,
+                        context_summary=conv_context.get_context_summary(),
+                        sources=sources,
+                    )
                 )
-            )
-        except Exception:
-            pass
+            except Exception:
+                pass
 
         # Build response payload:
         if sources:
@@ -490,6 +505,7 @@ class ChatService:
             "confidence": (
                 (generation_result or {}).get("confidence", "low")
             ),
+            "grounding": (generation_result or {}).get("grounding"),
             "status": "success",
             "suggestions": suggestions,
             "metadata": {
@@ -497,6 +513,7 @@ class ChatService:
                 "tokens": (generation_result or {}).get("usage", {}),
                 "model": (generation_result or {}).get("model"),
                 "cache_hit": (generation_result or {}).get("cache_hit", False),
+                "grounding": (generation_result or {}).get("grounding"),
                 "searched_documents": should_search,
                 "retrieval_metadata": retrieval_metadata,
                 "context_summary": conv_context.get_context_summary(),
@@ -511,6 +528,8 @@ class ChatService:
                 "reformulated_query": reformulated_query,
                 "finish_reason": (generation_result or {}).get("finish_reason"),
                 "validation": (generation_result or {}).get("validation", {}),
+                "verifier_usage": (generation_result or {}).get("verifier_usage"),
+                "verifier_model": (generation_result or {}).get("verifier_model"),
                 "retrieval_latency_ms": round(retrieval_ms, 3),
                 "generation_latency_ms": round(generation_ms, 3),
             }
@@ -527,6 +546,7 @@ class ChatService:
         context_summary: Optional[dict],
         is_conversational: bool,
         chain: Optional[ChatChain] = None,
+        retrieval_confidence: Optional[float] = None,
     ) -> dict[str, Any]:
         """Generate an answer and apply the output policy.
 
@@ -534,6 +554,7 @@ class ChatService:
         grounding rules. Only model-produced answers are validated; fixed
         system messages (abstention, provider unavailable) pass through.
         """
+
         result = await llm_service.generate_answer(
             query=query,
             reformulated_query=reformulated_query,
@@ -546,22 +567,83 @@ class ChatService:
         )
         result["answer"] = guardrails_service.sanitize_output(result["answer"])
         result.setdefault("citations", [])
-        if result.get("finish_reason") == "stop":
-            output_ok, output_warning, validation = guardrails_service.validate_output(
-                query=query,
-                answer=result["answer"],
-                context=context,
-                sources=sources,
+        if is_conversational or result.get("finish_reason") not in {"stop", "length"}:
+            return result
+        if result["answer"].strip() == INSUFFICIENT_CONTEXT_ANSWER:
+            # The model itself declined: an abstention, not an answer.
+            result.update(citations=[], confidence="low", finish_reason="insufficient_context",
+                          grounding={"verdict": "abstained"})
+            return result
+        if not settings.enable_output_guardrails or not sources:
+            return result
+        return await self._ground(result, query=query, context=context, sources=sources,
+                                  retrieval_confidence=retrieval_confidence)
+
+    async def _ground(
+        self,
+        result: dict[str, Any],
+        *,
+        query: str,
+        context: str,
+        sources: list,
+        retrieval_confidence: Optional[float],
+    ) -> dict[str, Any]:
+        """Verify the answer claim by claim against the passages it cites.
+
+        Unsupported claims are removed; an answer that cannot stand without
+        them is withdrawn. Confidence comes from what was verified.
+        """
+        trace = get_current_trace()
+        started = trace.stage_start("grounding") if trace else None
+
+        async def _complete(prompt: str, timeout: float) -> Optional[str]:
+            response = await llm_service.complete(
+                prompt, chain=utility_chain(), temperature=0.0, max_tokens=600,
+                json_mode=True, timeout=timeout,
             )
-            result["validation"] = validation
-            if not output_ok:
-                logger.warning(f"Output rejected by guardrails: {output_warning}")
-                result.update(
-                    answer=INSUFFICIENT_CONTEXT_ANSWER,
-                    citations=[],
-                    confidence="low",
-                    finish_reason="output_guardrail_rejected",
-                )
+            if response is not None:
+                result["verifier_usage"] = response.usage.as_dict()
+                result["verifier_model"] = f"{response.provider}:{response.model}"
+            return response.text if response is not None else None
+
+        report = await verify_answer(
+            answer=result["answer"],
+            question=query,
+            context=context,
+            source_count=len(sources),
+            abstention=INSUFFICIENT_CONTEXT_ANSWER,
+            mode=settings.grounding_verifier,
+            complete=_complete,
+            timeout=settings.grounding_verifier_timeout_seconds,
+        )
+        summary = report.summary()
+        result["grounding"] = summary
+        result["validation"] = report.details()
+        if report.verdict == "ungrounded":
+            logger.warning(
+                f"Answer withdrawn: {len(report.removed)} of {len(report.facts)} claims unsupported"
+            )
+            result.update(answer=INSUFFICIENT_CONTEXT_ANSWER, citations=[], confidence="low",
+                          finish_reason="ungrounded")
+        elif report.verdict == "abstained":
+            result.update(citations=[], confidence="low", finish_reason="insufficient_context")
+        else:
+            if report.verdict == "repaired":
+                logger.warning(f"Removed {len(report.removed)} unsupported claim(s) from the answer")
+            result["answer"] = report.answer
+            result["citations"] = llm_service._extract_citations(report.answer, sources)
+            result["confidence"] = grade_confidence(report, retrieval_confidence)
+            if report.answer.lstrip().startswith(INSUFFICIENT_CONTEXT_ANSWER):
+                # "Not in the documents. They do mention X [1]." declines the
+                # question; the related context it adds was still verified.
+                summary["verdict"] = "abstained"
+                result.update(confidence="low", finish_reason="insufficient_context")
+        if trace:
+            trace.stage_end(
+                "grounding", started, verdict=report.verdict, facts=summary["facts"],
+                supported=summary["supported"], doubtful=summary["doubtful"],
+                removed=summary["removed"], verifier=report.verifier or "none",
+            )
         return result
 
     # Conversational fallback:
@@ -641,6 +723,7 @@ class ChatService:
                 "tokens": generation_result.get("usage", {}),
                 "model": generation_result.get("model"),
                 "confidence": generation_result.get("confidence"),
+                "grounding": generation_result.get("grounding"),
                 "finish_reason": generation_result.get("finish_reason"),
                 "cache_hit": generation_result.get("cache_hit", False),
                 "searched_documents": should_search,
@@ -701,12 +784,15 @@ class ChatService:
             history=history,
             context_summary=conv_context.get_context_summary(),
             is_conversational=is_conversational,
+            retrieval_confidence=retrieval_metadata.get("retrieval_confidence"),
         )
         full_answer = generation_result["answer"]
         yield {
             "type": "content",
             "content": full_answer,
             "citations": generation_result["citations"],
+            "confidence": generation_result.get("confidence"),
+            "grounding": generation_result.get("grounding"),
         }
 
         await self._finish_turn(

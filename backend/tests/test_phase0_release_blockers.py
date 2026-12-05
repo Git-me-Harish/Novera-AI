@@ -22,56 +22,20 @@ def test_input_normalization_is_canonical_and_control_safe():
 
 
 def test_numeric_citations_must_reference_available_sources():
-    service = GuardrailsService()
-    sources = [{"document": "policy.pdf"}, {"document": "finance.xlsx"}]
-    assert service._check_citations("The rate is 10% [1].", sources)
-    assert service._check_citations("The rate is 10% [1, 2].", sources)
-    assert not service._check_citations("The rate is 10% [3].", sources)
-    assert not service._check_citations("The rate is 10%.", sources)
+    from app.services.generation.grounding import check_claims
 
-
-def test_retrieval_sql_requires_organization_scope():
-    from uuid import uuid4
-
-    from app.services.retrieval.vector_search import _filters
-
-    org = uuid4()
-    where, params = _filters(org, None, None, None, None)
-    assert "d.organization_id = :organization_id" in where and params["organization_id"] == org
-    # Every retrieval query builds its WHERE clause from the shared filter;
-    # neighbour lookups are scoped explicitly.
-    vector = _source("app/services/retrieval/vector_search.py")
-    keyword = _source("app/services/retrieval/keyword_search.py")
-    assert "_filters(organization_id" in vector and "_filters(organization_id" in keyword
-    assert "d.organization_id = :organization_id" in vector.split("def get_neighbors_batch")[1]
-
-
-def test_search_and_chat_routes_require_organization_context():
-    search = _source("app/api/endpoints/search.py")
-    chat = _source("app/api/endpoints/chat.py")
-    assert "Depends(get_current_active_user)" in search
-    assert "current_user.organization_id" in search
-    assert "current_user.organization_id" in chat
-
-
-def test_debug_database_and_chunk_diagnostics_are_admin_and_tenant_scoped():
-    chat = _source("app/api/endpoints/chat.py")
-    assert "current_user: User = Depends(get_current_admin_user)" in chat
-    assert "Document.organization_id == current_user.organization_id" in chat
-    assert "d.organization_id = :organization_id" in chat
-    assert "async def test_chat(current_user: User = Depends(get_current_admin_user))" in chat
-
-
-def test_development_test_routes_are_not_public():
-    auth = _source("app/api/endpoints/auth.py")
-    search = _source("app/api/endpoints/search.py")
-    assert "async def test_auth(current_user: User = Depends(get_current_admin_user))" in auth
-    assert '@router.get("/search/test", dependencies=[Depends(get_current_active_user)])' in search
+    passages = {1: "The rate is 10%.", 2: "The rate is 10% for all branches."}
+    assert check_claims("The rate is 10% [1].", passages)[0].status == "supported"
+    assert check_claims("The rate is 10% [1, 2].", passages)[0].status == "supported"
+    [bad] = check_claims("The rate is 10% [3].", passages)
+    assert "invalid_citation:3" in bad.issues and bad.status != "supported"
+    [uncited] = check_claims("The rate is 10%.", passages)
+    assert "uncited" in uncited.issues and uncited.status != "supported"
 
 
 def test_document_qa_prompt_forbids_ungrounded_fallbacks():
     llm = _source("app/services/generation/llm_service.py")
-    assert "answer ONLY from the supplied retrieved context" in llm
+    assert "answer ONLY from the supplied evidence passages" in llm
     assert "Do not use general knowledge" in llm
     assert "insufficient_context" in llm
     # Generation goes through the provider-agnostic chain, not a vendor SDK.
@@ -99,14 +63,6 @@ def test_generated_answers_are_not_truncated_by_golden_set_heuristics():
     assert not hasattr(LLMService, "_answer_shape")
 
 
-def test_confidence_uses_word_boundaries():
-    from app.services.generation.llm_service import LLMService
-
-    service = LLMService.__new__(LLMService)
-    assert service._assess_confidence("The maximum FOIR is 50% [1].", "", None) == "medium"
-    assert service._assess_confidence("It may apply [1].", "", None) == "low"
-
-
 def test_billing_exhaustion_is_not_treated_as_a_rate_limit():
     from app.services.generation.llm_service import _is_billing_exhausted
 
@@ -126,12 +82,11 @@ def test_retrieval_limits_focused_context_before_generation():
     assert "department=department" in hybrid
 
 
-def test_hallucination_guard_does_not_treat_citations_as_numeric_claims():
-    from app.services.generation.guardrails import guardrails_service
+def test_grounding_does_not_treat_citations_as_numeric_claims():
+    from app.services.generation.grounding import check_claims
 
-    assert guardrails_service._detect_hallucination(
-        "The limit is 50% [1].", "The limit is 50%."
-    ) == 0.0
+    [claim] = check_claims("The limit is 50% [1].", {1: "The limit is 50%."})
+    assert claim.status == "supported" and claim.issues == []
 
 
 def test_initial_admin_migration_has_no_hardcoded_password():

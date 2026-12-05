@@ -298,3 +298,54 @@ def test_sources_carry_the_cited_passage_for_verification():
     source = assembled["sources"][0]
     assert source["document_id"] == "doc-1"
     assert source["excerpt"].endswith("…") and len(source["excerpt"]) <= 601
+
+
+# ── hedged requests (provider tail latency) ─────────────────────────────────
+
+async def test_hedged_request_returns_the_fast_duplicate_and_cancels_the_stall():
+    import asyncio
+
+    from app.services.generation.llm_service import _hedged
+
+    started, cancelled = [], []
+
+    async def call():
+        started.append(len(started))
+        if len(started) == 1:
+            try:
+                await asyncio.sleep(30)  # the stalled first request
+            except asyncio.CancelledError:
+                cancelled.append(True)
+                raise
+        return "fast"
+
+    assert await _hedged(call, hedge_after=0.05, remaining=10, label="t") == "fast"
+    await asyncio.sleep(0)
+    assert len(started) == 2 and cancelled == [True]
+
+
+async def test_hedging_never_duplicates_a_fast_call():
+    from app.services.generation.llm_service import _hedged
+
+    calls = []
+
+    async def call():
+        calls.append(1)
+        return "ok"
+
+    assert await _hedged(call, hedge_after=0.5, remaining=10, label="t") == "ok"
+    assert calls == [1]
+
+
+async def test_hedged_errors_surface_when_both_requests_fail():
+    import asyncio
+
+    from app.services.ai.types import ProviderError
+    from app.services.generation.llm_service import _hedged
+
+    async def call():
+        await asyncio.sleep(0.1)
+        raise ProviderError("timed out", provider="p", retryable=True)
+
+    with pytest.raises(ProviderError):
+        await _hedged(call, hedge_after=0.05, remaining=10, label="t")

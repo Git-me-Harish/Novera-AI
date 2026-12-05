@@ -55,9 +55,12 @@ export const ANSWER = [
   '- A member absent twice in a row is visited at home before the next disbursement [2].',
 ].join('\n');
 
+/** Every statement checked against its cited passage (the normal case). */
+export const GROUNDED = { verdict: 'grounded', facts: 4, supported: 4, doubtful: 0, removed: 0, partial: false, sources_checked: 2, verifier: null };
+
 export const MESSAGES = [
   { id: 'm1', sequence: 1, role: 'user', content: 'What collateral do we need for a group loan?', timestamp: ago(2.1), metadata: {} },
-  { id: 'm2', sequence: 2, role: 'assistant', content: ANSWER, timestamp: ago(2), metadata: { sources: SOURCES, confidence: 'high', citations: [] } },
+  { id: 'm2', sequence: 2, role: 'assistant', content: ANSWER, timestamp: ago(2), metadata: { sources: SOURCES, confidence: 'high', citations: [], grounding: GROUNDED } },
 ];
 
 export const CHUNKS = Array.from({ length: 8 }).map((_, i) => ({

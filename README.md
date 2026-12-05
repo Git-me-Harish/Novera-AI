@@ -316,22 +316,42 @@ Access points after startup:
 | Backend API | http://localhost:8000 |
 | Swagger Docs | http://localhost:8000/api/docs |
 
-### Manual Setup (Without Docker)
+### Local development: Postgres and Redis in Docker, the app on your machine
 
-```bash
-# Backend
-cd backend
+Configuration lives in one file, `.env` at the repository root (copy
+`.env.example`). The backend reads it from any working directory. Host-side
+URLs use the published ports: Postgres `localhost:5433`, Redis `localhost:6380`.
+
+```powershell
+# 1. Databases only (from the repository root)
+docker compose up -d novera_postgres novera_redis
+
+# 2. Python environment (once) — the venv lives at the repository root
 python -m venv venv
-source venv/bin/activate        # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-alembic upgrade head
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 
-# Frontend (new terminal)
+# 3. Database schema (once, and after pulling new migrations)
+cd backend
+..\venv\Scripts\python.exe -m alembic upgrade head
+
+# 4. API server — terminal 1 (from backend\)
+..\venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+
+# 5. Document worker (processes uploads) — terminal 2 (from backend\)
+..\venv\Scripts\python.exe -m app.workers.document_worker
+
+# 6. Frontend — terminal 3 (from frontend\); /api is proxied to port 8000
 cd frontend
 npm install
-npm run dev
+npm run dev        # http://localhost:5173
 ```
+
+Stop with `Ctrl+C` in each terminal, then `docker compose stop novera_postgres novera_redis`.
+Data persists in Docker volumes; `docker compose down -v` would delete it.
+
+Tests: `cd backend; ..\venv\Scripts\python.exe -m pytest tests\test_grounding.py -q`
+(the full list CI runs is in `.github/workflows/rag-quality.yml`) and
+`cd frontend; npm run test:e2e` (Playwright, mocked API).
 
 ---
 

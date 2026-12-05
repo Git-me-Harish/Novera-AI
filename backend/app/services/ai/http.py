@@ -8,11 +8,6 @@ import httpx
 
 from .types import ProviderError
 
-_BILLING_MARKERS = (
-    "credit", "billing", "insufficient_quota", "payment", "prepayment",
-    "exceeded your current quota", "account is not active",
-)
-
 _client: Optional[httpx.AsyncClient] = None
 
 
@@ -40,18 +35,64 @@ def _retry_after(response: httpx.Response) -> Optional[float]:
             return float(header)
         except ValueError:
             pass
-    match = re.search(r"retry[_ ]in\s+([\d.]+)s", response.text or "", re.IGNORECASE)
+    text = response.text or ""
+    # Google sends RetryInfo {"retryDelay": "27s"}; others say "retry in 27s".
+    match = (re.search(r'"retryDelay"\s*:\s*"([\d.]+)s"', text)
+             or re.search(r"retry[_ ]in\s+([\d.]+)s", text, re.IGNORECASE))
     return float(match.group(1)) if match else None
+
+
+# Exhausted money or a daily cap: waiting minutes does not help.
+_DEPLETION_MARKERS = (
+    "prepayment credits", "credits are depleted", "credit balance is too low",
+    "insufficient_quota", "billing_hard_limit", "account is not active", "payment required",
+)
+
+
+def _quota_kind(body: str) -> Optional[str]:
+    """'rate' for a per-minute limit, 'cap' for a daily/total cap, None if unstated.
+
+    Gemini and OpenAI both phrase plain rate limits as "You exceeded your
+    current quota, please check your plan and billing details", so wording
+    alone cannot separate a busy minute from empty credits; the structured
+    details can.
+    """
+    lowered = body.lower()
+    if "insufficient_quota" in lowered:
+        return "cap"
+    if "rate_limit_exceeded" in lowered:
+        return "rate"
+    quota_ids = re.findall(r'"quotaid"\s*:\s*"([^"]+)"', lowered)
+    if quota_ids:
+        if any("perday" in q for q in quota_ids):
+            return "cap"
+        if any("permin" in q or "persecond" in q for q in quota_ids):
+            return "rate"
+    if '"retrydelay"' in lowered:
+        return "rate"
+    return None
 
 
 def classify(provider: str, response: httpx.Response) -> ProviderError:
     """Turn a non-2xx response into a ProviderError without leaking secrets."""
-    body = (response.text or "")[:500]
-    lowered = body.lower()
+    full = response.text or ""
+    body = full[:500]
+    lowered = full.lower()
     status = response.status_code
-    billing = status == 402 or (
-        status in (403, 429) and any(marker in lowered for marker in _BILLING_MARKERS)
-    )
+    if status == 402:
+        billing = True
+    elif status in (403, 429):
+        kind = _quota_kind(full) if status == 429 else None
+        if kind == "rate":
+            billing = False
+        elif kind == "cap" or any(marker in lowered for marker in _DEPLETION_MARKERS):
+            billing = True
+        else:
+            # Unstructured message: only explicit money words mean billing.
+            billing = any(marker in lowered for marker in ("credit", "billing", "payment"))
+            billing = billing and "rate limit" not in lowered and "too many requests" not in lowered
+    else:
+        billing = False
     retryable = not billing and (status == 429 or status == 408 or status >= 500)
     return ProviderError(
         f"{provider} returned HTTP {status}: {body}",

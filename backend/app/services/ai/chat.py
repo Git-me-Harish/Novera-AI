@@ -206,6 +206,31 @@ def gemini_thinking_budget(spec: ModelSpec) -> Optional[int]:
     return budget
 
 
+_THINKING_LEVELS = ("minimal", "low", "medium", "high")
+# Output headroom reserved for thinking, so the visible answer keeps its budget.
+_THINKING_RESERVE = {"minimal": 0, "low": 1024, "medium": 4096, "high": 8192}
+
+
+def gemini_thinking_level(spec: ModelSpec) -> Optional[str]:
+    """thinkingLevel to send to Gemini 3+, or None for 2.5 models / model default.
+
+    "minimal" is near-off, but Pro, Gemini 4 and 3.8 Flash do not accept it,
+    so it becomes their lowest level, "low".
+    """
+    from app.core.config import settings
+
+    model = gemini_model_id(spec.model).lower()
+    if "2.5" in model or "2.0" in model or "1.5" in model:
+        return None
+    level = str(spec.option("thinking_level", settings.llm_thinking_level) or "default").lower()
+    if level not in _THINKING_LEVELS:
+        return None
+    no_minimal = "pro" in model or model.startswith("gemini-4") or "3.8" in model
+    if level == "minimal" and no_minimal:
+        return "low"
+    return level
+
+
 class GeminiChat(ChatClient):
     protocol = "gemini"
 
@@ -228,6 +253,10 @@ class GeminiChat(ChatClient):
             # Thinking tokens share maxOutputTokens; reserve them so the
             # visible answer keeps its full budget instead of being cut off.
             config["maxOutputTokens"] = max_tokens + thinking
+        level = gemini_thinking_level(self.spec)
+        if level is not None:
+            config["thinkingConfig"] = {"thinkingLevel": level}
+            config["maxOutputTokens"] = max_tokens + _THINKING_RESERVE[level]
         if json_mode:
             config["responseMimeType"] = "application/json"
         payload: dict[str, Any] = {"contents": contents, "generationConfig": config}
