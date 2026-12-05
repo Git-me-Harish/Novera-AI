@@ -33,14 +33,19 @@ function CitationChip({ number, source, onActivate }: { number: number; source?:
  * against the passage it cites before it is shown; this makes that visible.
  */
 function Verification({ grounding }: { grounding: Grounding }) {
-  const checked = grounding.sources_checked ?? 0;
+  // Members get the verdict without the per-source detail.
+  const checked = grounding.sources_checked;
   const complete = !grounding.doubtful;
-  const label = complete
-    ? `Checked against ${checked} source${checked === 1 ? '' : 's'}`
-    : 'Partly checked';
+  const label = !complete
+    ? 'Partly checked'
+    : checked == null
+      ? 'Checked against your documents'
+      : `Checked against ${checked} source${checked === 1 ? '' : 's'}`;
   const detail = complete
-    ? 'Every statement in this answer was checked against the passage it cites.'
-    : 'Some statements could not be fully confirmed against their sources. Open the sources to review them.';
+    ? 'Every statement in this answer was checked against the documents it relies on.'
+    : checked == null
+      ? 'Some statements could not be fully confirmed against the documents.'
+      : 'Some statements could not be fully confirmed against their sources. Open the sources to review them.';
   return (
     <span
       className="inline-flex min-h-8 items-center gap-1.5 px-2 font-mono text-label uppercase text-ink-muted"
@@ -138,8 +143,8 @@ function AssistantMessage({ message }: { message: ChatMessage }) {
         <p className="mt-3 flex items-start gap-1.5 text-caption text-ink-muted">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
           {removed === 1
-            ? 'One statement was removed because the sources do not support it.'
-            : `${removed} statements were removed because the sources do not support them.`}
+            ? 'One statement was removed because the documents do not support it.'
+            : `${removed} statements were removed because the documents do not support them.`}
         </p>
       )}
 

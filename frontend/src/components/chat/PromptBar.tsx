@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, type KeyboardEvent } from 'react';
-import { ArrowUp, Mic, Square } from 'lucide-react';
+import { ArrowUp, Loader2, Mic, Square } from 'lucide-react';
 import { cn } from '../../ui';
-import { useDictation, type DictationError } from '../../hooks/useDictation';
+import { MAX_RECORDING_SECONDS, useDictation, type DictationError } from '../../hooks/useDictation';
 import { toast } from '../../utils/toast';
 
 export const MAX_QUERY_CHARS = 2000; // server-side input guardrail
@@ -14,14 +14,15 @@ export interface PromptBarHandle {
  * Composer: grows with its content up to a cap, Enter sends, Shift+Enter adds
  * a line (IME composition is respected), and the remaining characters are
  * shown only when they matter. A microphone button dictates into the
- * composer where the browser supports speech recognition; the words stay
- * editable and are sent only when the user sends them.
+ * composer (live where the browser transcribes, otherwise recorded and
+ * transcribed when the speaker stops); the words stay editable and are sent
+ * only when the user sends them.
  */
 
 const DICTATION_ERRORS: Record<DictationError, string> = {
   blocked: 'Microphone access is blocked. Allow it in your browser’s site settings to use voice input.',
   'no-microphone': 'No microphone was found.',
-  network: 'Voice input needs an internet connection.',
+  unavailable: 'Voice input is not available right now. Please type your question.',
   failed: 'Voice input stopped unexpectedly. Please try again.',
 };
 export const PromptBar = forwardRef<PromptBarHandle, {
@@ -44,9 +45,11 @@ export const PromptBar = forwardRef<PromptBarHandle, {
 
   const dictation = useDictation(onChange, (error) => toast.error(DICTATION_ERRORS[error]));
   const remaining = MAX_QUERY_CHARS - value.length;
-  const canSend = value.trim().length > 0 && remaining >= 0 && !busy;
+  const canSend = value.trim().length > 0 && remaining >= 0 && !busy && !dictation.transcribing;
 
   const submit = () => {
+    // A recording is transcribed first, so the words can be reviewed before sending.
+    if (dictation.state === 'recording') return dictation.stop();
     if (!canSend) return;
     dictation.stop();
     onSubmit();
@@ -91,8 +94,12 @@ export const PromptBar = forwardRef<PromptBarHandle, {
       />
       <div className="flex items-center justify-between gap-3 pb-2.5 pl-4 pr-2.5 pt-1 sm:pl-5">
         <p id="prompt-hint" aria-live="polite" className={cn('min-w-0 truncate text-micro', remaining < 0 ? 'text-error' : 'text-ink-muted')}>
-          {dictation.listening
+          {dictation.state === 'listening'
             ? 'Listening… speak your question, then press stop or Esc'
+            : dictation.state === 'recording'
+            ? `Recording… press stop or Esc when you finish (up to ${MAX_RECORDING_SECONDS} s)`
+            : dictation.transcribing
+            ? 'Transcribing…'
             : remaining < 200
             ? remaining < 0 ? `${-remaining} characters over the limit` : `${remaining} characters left`
             : hint ?? 'Enter to send · Shift+Enter for a new line'}
@@ -102,6 +109,7 @@ export const PromptBar = forwardRef<PromptBarHandle, {
             <button
               type="button"
               onClick={toggleDictation}
+              disabled={dictation.transcribing}
               aria-pressed={dictation.listening}
               aria-label={dictation.listening ? 'Stop voice input' : 'Voice input'}
               title={dictation.listening ? 'Stop voice input' : 'Voice input'}
@@ -111,7 +119,9 @@ export const PromptBar = forwardRef<PromptBarHandle, {
               )}
             >
               {dictation.listening && <span aria-hidden className="absolute inset-0 animate-pulse rounded-full border-2 border-error" />}
-              {dictation.listening ? <Square className="h-4 w-4 fill-current" aria-hidden /> : <Mic className="h-5 w-5" aria-hidden />}
+              {dictation.transcribing
+                ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
+                : dictation.listening ? <Square className="h-4 w-4 fill-current" aria-hidden /> : <Mic className="h-5 w-5" aria-hidden />}
             </button>
           )}
           <button

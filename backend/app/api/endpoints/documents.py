@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies.auth import get_current_active_user, get_current_admin_user
+from app.api.dependencies.auth import get_current_admin_user
 from app.db.session import get_db
 from app.models.document import Chunk, Document
 from app.models.user import User
@@ -391,7 +391,7 @@ async def list_documents(
     status_filter: Optional[str] = Query(None, alias="status"),
     department: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(get_current_admin_user),
 ):
     """
     List documents scoped to the current user's organization.
@@ -444,7 +444,7 @@ async def list_documents(
 async def get_document_status(
     document_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(get_current_admin_user),
 ):
     """Get processing status of a document — org-scoped."""
     query = select(Document).where(Document.id == document_id)

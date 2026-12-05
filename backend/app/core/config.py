@@ -277,7 +277,7 @@ class Settings(BaseSettings):
     # Soft-deleted conversations can be restored for this long, then purged.
     conversation_delete_retention_days: int = Field(default=30, ge=0, le=3650)
     # Prior user/assistant turns sent to the model with each question.
-    conversation_prompt_turns: int = Field(default=2, ge=0, le=20)
+    conversation_prompt_turns: int = Field(default=3, ge=0, le=20)
 
     # Enhanced Retrieval:
     max_conversation_history: int = Field(default=2)

@@ -14,7 +14,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import api, { errorMessage, type ChatMessage, type ChatResponse, type Document } from '../services/api';
+import api, { errorMessage, type ChatMessage, type ChatResponse } from '../services/api';
 import MessageBubble from '../components/chat/MessageBubble';
 import { PromptBar, type PromptBarHandle } from '../components/chat/PromptBar';
 import AnalyticsModal from '../components/chat/AnalyticsModal';
@@ -23,7 +23,7 @@ import SelectiveExportModal from '../components/chat/SelectiveExportModal';
 import { useConversation } from '../contexts/ConversationContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useAppearance } from '../contexts/AppearanceContext';
-import { Button, IconButton, Input, Menu, Modal, MonoLabel, Skeleton, WorkingIndicator } from '../ui';
+import { Button, IconButton, Input, Menu, Modal, MonoLabel, Skeleton, WorkingIndicator, cn } from '../ui';
 import { toast } from '../utils/toast';
 
 interface Meta {
@@ -41,6 +41,16 @@ function toChatMessages(messages: { role: string; content: string; timestamp: st
     .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content, timestamp: m.timestamp, metadata: m.metadata }));
 }
 
+const FOLLOW_UP_FINISH = new Set(['stop', 'length', 'semantic_cache']);
+
+/** Mirrors the server: verified answers from the documents get follow-ups. */
+function wantsFollowUps(metadata?: ChatMessage['metadata']): boolean {
+  if (!metadata || metadata.error) return false;
+  if (!FOLLOW_UP_FINISH.has(metadata.finish_reason ?? '')) return false;
+  const verdict = metadata.grounding?.verdict;
+  return !verdict || verdict === 'grounded' || verdict === 'repaired';
+}
+
 export default function ChatPage() {
   const { conversationId } = useParams();
   const navigate = useNavigate();
@@ -53,11 +63,12 @@ export default function ChatPage() {
   const [input, setInput] = useState('');
   const [busySince, setBusySince] = useState<number | null>(null);
   const [failedQuery, setFailedQuery] = useState<string | null>(null);
-  const [suggestions, setSuggestions] = useState<string[]>([]);
+  // Follow-ups for the latest answer: null while they are being written.
+  const [suggestions, setSuggestions] = useState<string[] | null>([]);
   const [loadingConversation, setLoadingConversation] = useState(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
-  const [documents, setDocuments] = useState<Document[] | null>(null);
-  const [starters, setStarters] = useState<string[] | null>(null);
+  // null while loading; false when the library has no searchable document.
+  const [starters, setStarters] = useState<string[] | false | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -99,7 +110,9 @@ export default function ChatPage() {
     api.getConversation(conversationId, { limit: 100 })
       .then((conversation) => {
         if (cancelled) return;
-        setMessages(toChatMessages(conversation.messages));
+        const loaded = toChatMessages(conversation.messages);
+        setMessages(loaded);
+        loadFollowUps(conversationId, loaded[loaded.length - 1]);
         setMeta({
           title: conversation.title,
           isPinned: conversation.is_pinned,
@@ -120,20 +133,14 @@ export default function ChatPage() {
   }, [conversationId]);
 
   // Starter questions are written from passages of this organization's own
-  // documents; the document list decides between them and the upload prompt.
+  // documents. The same call says whether there are any documents at all
+  // (members cannot list the library), which decides the upload prompt.
   useEffect(() => {
-    if (conversationId || documents) return;
-    api.getDocuments({ limit: 1, status: 'completed' })
-      .then((result) => {
-        setDocuments(result.documents);
-        if (result.documents.length === 0) return setStarters([]);
-        return api.getStarterQuestions().then(setStarters);
-      })
-      .catch(() => {
-        setDocuments((current) => current ?? []);
-        setStarters([]);
-      });
-  }, [conversationId, documents]);
+    if (conversationId || starters !== null) return;
+    api.getStarterQuestions()
+      .then((result) => setStarters(result.has_documents ? result.questions : false))
+      .catch(() => setStarters([]));
+  }, [conversationId, starters]);
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -152,6 +159,18 @@ export default function ChatPage() {
       setLoadingEarlier(false);
     }
   };
+
+  // Follow-ups are written after the answer is on screen, so they never
+  // delay it; only verified document answers get them.
+  const loadFollowUps = useCallback((id: string, last?: ChatMessage) => {
+    if (!last || last.role !== 'assistant' || !wantsFollowUps(last.metadata)) return setSuggestions([]);
+    const stored = last.metadata?.follow_ups;
+    if (Array.isArray(stored)) return setSuggestions(stored);
+    setSuggestions(null);
+    api.getFollowUps(id)
+      .then((questions) => activeId.current === id && setSuggestions(questions))
+      .catch(() => activeId.current === id && setSuggestions([]));
+  }, []);
 
   const send = useCallback(async (text?: string) => {
     const query = (text ?? input).trim();
@@ -188,7 +207,12 @@ export default function ChatPage() {
       ]);
       // An outage notice offers a retry instead of follow-up questions.
       if (response.metadata?.finish_reason === 'provider_unavailable') setFailedQuery(query);
-      else setSuggestions(response.suggestions ?? []);
+      else loadFollowUps(response.conversation_id, {
+        role: 'assistant',
+        content: response.answer,
+        timestamp: '',
+        metadata: { finish_reason: response.metadata?.finish_reason ?? null, grounding: response.grounding ?? null },
+      });
       refreshRecent();
       // The generated title arrives a few seconds later.
       if (!startedFor) window.setTimeout(refreshRecent, 4000);
@@ -331,13 +355,15 @@ export default function ChatPage() {
                 <LiveOrb size={128} className="hidden sm:block" />
               </div>
               <p className="mt-4 max-w-xl text-body-lg text-ink-muted text-pretty">
-                Answers come from your organization's documents, and every claim links to the passage it relies on.
+                {isAdmin
+                  ? "Answers come from your organization's documents, and every claim links to the passage it relies on."
+                  : "Answers come from your organization's documents and are checked against them before you see them."}
               </p>
-              {documents === null || (documents.length > 0 && starters === null) ? (
+              {starters === null ? (
                 <div className="mt-10 grid gap-3 sm:grid-cols-2" aria-label="Loading suggestions">
                   {[0, 1].map((i) => <Skeleton key={i} className="h-24 rounded-md" />)}
                 </div>
-              ) : documents.length === 0 ? (
+              ) : starters === false ? (
                 <div className="mt-10 rounded-lg bg-surface p-6 sm:p-8">
                   <MonoLabel>Getting started</MonoLabel>
                   <p className="mt-2 font-display text-heading-sm text-ink">No documents yet</p>
@@ -355,7 +381,7 @@ export default function ChatPage() {
                   <div className="mt-10">
                     <MonoLabel as="h2" className="mb-3">Try asking</MonoLabel>
                     <ul className="grid gap-3 sm:grid-cols-2">
-                      {starters!.map((question) => (
+                      {(starters || []).map((question) => (
                         <li key={question}>
                           <button
                             type="button"
@@ -390,11 +416,19 @@ export default function ChatPage() {
                   Try again
                 </Button>
               )}
-              {lastIsAnswer && !busy && suggestions.length > 0 && (
-                <div>
+              {lastIsAnswer && !busy && suggestions === null && (
+                <div aria-label="Loading follow-up questions">
+                  <MonoLabel as="h2" className="mb-3">Follow up</MonoLabel>
+                  <div className="flex flex-col gap-3">
+                    {[0, 1].map((i) => <Skeleton key={i} className={cn('h-5', i ? 'w-2/3' : 'w-4/5')} />)}
+                  </div>
+                </div>
+              )}
+              {lastIsAnswer && !busy && suggestions && suggestions.length > 0 && (
+                <div className="animate-rise-in">
                   <MonoLabel as="h2" className="mb-3">Follow up</MonoLabel>
                   <ul className="flex flex-col gap-2">
-                    {suggestions.slice(0, 4).map((suggestion) => (
+                    {suggestions.slice(0, 2).map((suggestion) => (
                       <li key={suggestion}>
                         <button
                           type="button"
@@ -419,7 +453,9 @@ export default function ChatPage() {
         <div className="mx-auto w-full max-w-reading px-4 pb-3 pt-2 sm:px-6 sm:pb-5">
           <PromptBar ref={prompt} value={input} onChange={setInput} onSubmit={() => send()} busy={busy} />
           <p className="mt-2 text-center text-micro text-ink-muted">
-            Answers can be wrong. Check the cited sources before important decisions.
+            {isAdmin
+              ? 'Answers can be wrong. Check the cited sources before important decisions.'
+              : 'Answers can be wrong. Confirm important details with your team before acting on them.'}
           </p>
         </div>
       </div>

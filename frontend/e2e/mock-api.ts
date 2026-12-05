@@ -24,7 +24,21 @@ export interface MockOptions {
   /** Return this many chunks for a document instead of the eight fixtures. */
   chunkCount?: number;
   chatReply?: { answer?: string; grounding?: unknown; confidence?: string; finishReason?: string };
+  /** Follow-up questions returned after an answer. */
+  followUps?: string[];
+  /** POST /chat/transcribe: the transcript, or 'unavailable' for a 503. */
+  transcript?: string | 'unavailable';
 }
+
+export const FOLLOW_UPS = ['What happens if a member misses two meetings?', 'Who approves a group loan above the branch limit?'];
+
+/** Like the server: members get answers without sources, citation markers or per-source counts. */
+const stripCitations = (text: string) => text.replace(/[ \t]?\[\d+(?:\s*,\s*\d+)*\]/g, '').replace(/[ \t]+([.,;:!?)])/g, '$1');
+const memberGrounding = (g: unknown) => {
+  if (!g || typeof g !== 'object') return g;
+  const { verdict, doubtful, removed, partial } = g as Record<string, unknown>;
+  return { verdict, doubtful, removed, partial };
+};
 
 export interface MockState {
   unhandled: string[];
@@ -131,7 +145,12 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     let match = /^\/chat\/conversations\/([^/]+)$/.exec(path);
     if (match && method === 'GET') {
       const conv = state.conversations.find((c) => c.id === match![1]) ?? state.conversations[0];
-      return json(route, { ...conv, user_id: user.id, metadata: {}, context: {}, messages: MESSAGES, has_more_before: false });
+      return json(route, { ...conv, user_id: user.id, metadata: {}, context: {}, messages: options.role === 'member'
+        ? MESSAGES.map((m) => (m.role === 'assistant'
+          ? { ...m, content: stripCitations(m.content), metadata: { confidence: m.metadata.confidence, grounding: memberGrounding(m.metadata.grounding), finish_reason: 'stop' } }
+          : m))
+        : MESSAGES.map((m) => (m.role === 'assistant' ? { ...m, metadata: { ...m.metadata, finish_reason: 'stop' } } : m)),
+      has_more_before: false });
     }
     if (match && method === 'PATCH') {
       const conv = state.conversations.find((c) => c.id === match![1]);
@@ -143,7 +162,17 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       return json(route, { message: 'deleted' });
     }
     if (key === 'GET /chat/starters') {
-      return json(route, { questions: options.empty ? [] : ['Who approves a group loan above the branch limit?', 'What documents are needed for client KYC?'] });
+      return json(route, {
+        questions: options.empty ? [] : ['Who approves a group loan above the branch limit?', 'What documents are needed for client KYC?'],
+        has_documents: !options.empty,
+      });
+    }
+    if (/^\/chat\/conversations\/[^/]+\/follow-ups$/.test(path) && method === 'GET') {
+      return json(route, { questions: options.followUps ?? FOLLOW_UPS });
+    }
+    if (key === 'POST /chat/transcribe') {
+      if (options.transcript === 'unavailable') return json(route, { detail: 'Voice input is not available right now' }, 503);
+      return json(route, { text: options.transcript ?? 'What documents are needed for KYC?' });
     }
     if (key === 'POST /chat') {
       if (options.chatDelayMs) await new Promise((resolve) => setTimeout(resolve, options.chatDelayMs));
@@ -152,16 +181,23 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       if (!state.conversations.some((c) => c.id === id)) {
         state.conversations.unshift({ ...CONVERSATIONS[0], id, title: query.slice(0, 60), is_pinned: false, message_count: 2 });
       }
+      const member = options.role === 'member';
+      const answer = options.chatReply?.answer ?? ANSWER;
+      const grounding = options.chatReply?.grounding ?? GROUNDED;
       return json(route, {
-        answer: options.chatReply?.answer ?? ANSWER, conversation_id: id, sources: SOURCES, citations: [],
+        answer: member ? stripCitations(answer) : answer, conversation_id: id, sources: member ? [] : SOURCES, citations: [],
         confidence: options.chatReply?.confidence ?? 'high', status: 'success',
-        grounding: options.chatReply?.grounding ?? GROUNDED,
-        suggestions: ['What happens if a member misses two meetings?', 'Who approves a group loan?'],
-        metadata: { chunks_used: 2, searched_documents: true, finish_reason: options.chatReply?.finishReason ?? 'stop' },
+        grounding: member ? memberGrounding(grounding) : grounding,
+        suggestions: [],
+        metadata: { searched_documents: true, finish_reason: options.chatReply?.finishReason ?? 'stop', ...(member ? {} : { chunks_used: 2 }) },
       });
     }
 
     // ── documents ──
+    // Like the server, the document library is for administrators only.
+    if ((path.startsWith('/documents') || path.startsWith('/search')) && options.role === 'member') {
+      return json(route, { detail: 'Not enough permissions. Admin access required.' }, 403);
+    }
     if (key === 'GET /documents') return json(route, { total: state.documents.length, documents: state.documents });
     match = /^\/documents\/([^/]+)\/(info|chunks|edit-stats|preview\/text)$/.exec(path);
     if (match && method === 'GET') {
