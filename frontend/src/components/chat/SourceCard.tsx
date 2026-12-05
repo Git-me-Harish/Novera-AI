@@ -1,12 +1,12 @@
 import { forwardRef } from 'react';
-import { FileText } from 'lucide-react';
+import { ArrowUpRight, FileText } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { Source } from '../../services/api';
 import { cn } from '../../ui';
 
 /**
- * A retrieved passage the answer relied on (context card). Numbered exactly
- * as the answer cites it, so "[2]" and card 2 are the same evidence.
+ * A retrieved passage the answer relied on. Numbered exactly as the answer
+ * cites it, so "[2]" and card 2 are the same evidence.
  */
 export const SourceCard = forwardRef<HTMLLIElement, {
   source: Source;
@@ -15,48 +15,44 @@ export const SourceCard = forwardRef<HTMLLIElement, {
   active?: boolean;
   canOpen?: boolean;
 }>(function SourceCard({ source, number, cited, active, canOpen }, ref) {
-  const location = [source.page ? `Page ${source.page}` : null, source.section].filter(Boolean).join(' · ');
+  const location = [source.page ? `p. ${source.page}` : null, source.section].filter(Boolean).join(' · ');
   return (
     <li
       ref={ref}
       id={`source-${source.chunk_id}`}
-      className={cn(
-        'rounded-md border bg-canvas p-4 transition-colors',
-        active ? 'border-ink' : 'border-hairline',
-        !cited && 'opacity-80'
-      )}
+      className={cn('flex flex-col rounded-md border bg-canvas p-4 transition-colors', active ? 'border-ink' : 'border-border')}
     >
-      <div className="flex items-start gap-3">
+      <div className="flex items-center gap-2.5">
         <span
           className={cn(
-            'mt-0.5 flex h-6 min-w-[24px] items-center justify-center rounded-xs text-caption font-semibold',
-            active ? 'bg-primary text-on-primary' : 'bg-canvas-tint text-ink'
+            'flex h-6 min-w-6 items-center justify-center rounded-xs px-1 font-mono text-micro',
+            active ? 'bg-primary text-primary-on' : 'bg-surface-strong text-ink',
           )}
           aria-hidden
         >
           {number}
         </span>
-        <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-1.5 text-label font-semibold text-ink">
-            <FileText className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden />
-            <span className="truncate">{source.document}</span>
-          </p>
-          {location && <p className="mt-0.5 text-caption text-ink-muted">{location}</p>}
-          {source.excerpt && (
-            <blockquote className="mt-2 line-clamp-6 border-l-2 border-hairline pl-3 text-small text-ink-muted">
-              {source.excerpt}
-            </blockquote>
-          )}
-          <div className="mt-2 flex items-center gap-3 text-caption">
-            {!cited && <span className="text-ink-muted">Retrieved, not cited</span>}
-            {canOpen && source.document_id && (
-              <Link to={`/documents/${source.document_id}/edit`} className="text-link hover:underline">
-                Open document
-              </Link>
-            )}
-          </div>
-        </div>
+        <p className="min-w-0 flex-1 truncate text-caption font-medium text-ink" title={source.document}>
+          <FileText className="mr-1.5 inline h-3.5 w-3.5 -translate-y-px text-ink-muted" aria-hidden />
+          {source.document}
+        </p>
       </div>
+      {location && <p className="mono-label mt-2 truncate">{location}</p>}
+      {source.excerpt && (
+        <blockquote className="mt-2 line-clamp-5 border-l-2 border-border pl-3 text-caption text-ink-muted">
+          {source.excerpt}
+        </blockquote>
+      )}
+      {(!cited || (canOpen && source.document_id)) && (
+        <div className="mt-auto flex items-center justify-between gap-3 pt-3 text-caption">
+          {!cited ? <span className="text-ink-muted">Retrieved, not cited</span> : <span />}
+          {canOpen && source.document_id && (
+            <Link to={`/documents/${source.document_id}/edit`} className="inline-flex items-center gap-1 font-medium text-ink underline-offset-4 hover:underline">
+              Open document <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
+            </Link>
+          )}
+        </div>
+      )}
     </li>
   );
 });

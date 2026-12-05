@@ -131,13 +131,13 @@ export default function ChunkEditor({
               )}
               <Button variant="ghost" size="sm" leading={<Trash2 className="h-4 w-4" />} onClick={() => setConfirm('delete')}>Delete</Button>
             </div>
-            <Button variant="secondary" onClick={onClose} disabled={busy !== null}>Cancel</Button>
+            <Button variant="outline" onClick={onClose} disabled={busy !== null}>Cancel</Button>
             <Button onClick={save} loading={busy === 'save'} disabled={!dirty || tooShort || tooLong}>Save and re-index</Button>
           </>
         ) : (
           <>
             {chunk.is_edited && <Button variant="ghost" leading={<History className="h-4 w-4" />} onClick={() => onHistory(chunk.id)}>History</Button>}
-            <Button variant="secondary" onClick={onClose}>Close</Button>
+            <Button variant="outline" onClick={onClose}>Close</Button>
           </>
         )
       }
@@ -163,7 +163,7 @@ export default function ChunkEditor({
               </Field>
               <div className="flex gap-2 sm:mt-7">
                 <Button
-                  variant="secondary"
+                  variant="outline"
                   leading={<Sparkles className="h-4 w-4" />}
                   loading={busy === 'generate'}
                   onClick={generate}
@@ -172,7 +172,7 @@ export default function ChunkEditor({
                   Generate
                 </Button>
                 {titleDirty && !dirty && (
-                  <Button variant="secondary" loading={busy === 'title'} onClick={saveTitle}>Save title</Button>
+                  <Button variant="outline" loading={busy === 'title'} onClick={saveTitle}>Save title</Button>
                 )}
               </div>
             </div>
@@ -190,14 +190,14 @@ export default function ChunkEditor({
                 onChange={(e) => setContent(e.target.value)}
                 rows={16}
                 disabled={confirming}
-                className="font-mono text-small leading-relaxed"
+                className="font-mono text-caption leading-relaxed"
               />
             </Field>
           </>
         ) : (
           <>
             {chunk.is_edited && <Badge tone="warning">Edited by an administrator</Badge>}
-            <div className="whitespace-pre-wrap break-words rounded-sm border border-hairline bg-canvas-soft p-4 font-mono text-small leading-relaxed text-ink">
+            <div className="whitespace-pre-wrap break-words rounded-sm border border-border bg-surface p-4 font-mono text-caption leading-relaxed text-ink">
               {chunk.content}
             </div>
           </>

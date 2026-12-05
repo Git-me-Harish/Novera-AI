@@ -28,7 +28,7 @@ export default function RegisterPage() {
     return (
       <AuthLayout
         title={mode === 'invite_only' ? 'Accounts are created by invitation' : 'Sign-up is closed'}
-        footer={<Link to="/login" className="font-semibold">Back to sign in</Link>}
+        footer={<Link to="/login" className="font-medium text-ink underline">Back to sign in</Link>}
       >
         <p className="text-body text-ink-muted">
           {mode === 'invite_only'
@@ -64,7 +64,7 @@ export default function RegisterPage() {
     <AuthLayout
       title="Create your workspace"
       subtitle="You'll be its administrator and can invite your team."
-      footer={<>Already have an account? <Link to="/login" className="font-semibold">Sign in</Link></>}
+      footer={<>Already have an account? <Link to="/login" className="font-medium text-ink underline">Sign in</Link></>}
     >
       <form onSubmit={submit} className="space-y-5" noValidate>
         {error && <Notice tone="error">{error}</Notice>}

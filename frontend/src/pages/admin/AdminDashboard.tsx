@@ -5,7 +5,7 @@ import { formatDistanceToNow } from 'date-fns';
 import api, { errorMessage, type AuditEvent, type OrganizationUsage } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { QuotaMeter, formatBytes } from '../../components/admin/QuotaMeter';
-import { Card, Notice, PageHeader, SectionHeading, Skeleton } from '../../ui';
+import { Card, Notice, PageHeader, SectionHeader, Skeleton } from '../../ui';
 
 interface Overview {
   usage: OrganizationUsage | null;
@@ -17,20 +17,33 @@ interface Overview {
 const SECTIONS: { to: string; title: string; text: string; icon: ReactNode }[] = [
   { to: '/admin/members', title: 'Members & invitations', text: 'Invite people, change roles, deactivate accounts.', icon: <Users className="h-5 w-5" /> },
   { to: '/admin/ai', title: 'AI models', text: 'Choose the providers and models that answer questions.', icon: <Bot className="h-5 w-5" /> },
-  { to: '/admin/branding', title: 'Branding', text: 'Logo, name and colours your members see.', icon: <Palette className="h-5 w-5" /> },
+  { to: '/admin/customization', title: 'Customization', text: 'Name, logo, colours, type and the sign-in page.', icon: <Palette className="h-5 w-5" /> },
   { to: '/admin/usage', title: 'Usage & limits', text: 'Plan limits and request rates.', icon: <Activity className="h-5 w-5" /> },
   { to: '/admin/audit', title: 'Audit log', text: 'Every sign-in, change and upload.', icon: <ScrollText className="h-5 w-5" /> },
 ];
 
+/** A headline figure on the feature band. */
 function Figure({ label, value, hint }: { label: string; value: ReactNode; hint?: ReactNode }) {
   return (
-    <div>
-      <dt className="text-caption text-ink-muted">{label}</dt>
-      <dd className="mt-1 text-display-sm font-heavy tabular-nums text-ink">{value}</dd>
-      {hint && <dd className="text-caption text-ink-muted">{hint}</dd>}
+    <div className="min-w-0">
+      <dt className="font-mono text-label uppercase text-band-on/80">{label}</dt>
+      <dd className="mt-3 font-display text-display-md leading-none tabular-nums text-band-on">{value}</dd>
+      {hint && <dd className="mt-2 text-caption text-band-on/80">{hint}</dd>}
     </div>
   );
 }
+
+const ACTION_LABEL: Record<string, string> = {
+  'organization.branding_updated': 'updated the customization',
+  'document.uploaded': 'uploaded a document',
+  'document.deleted': 'deleted a document',
+  'auth.login_failed': 'failed to sign in',
+  'auth.login': 'signed in',
+  'invitation.created': 'invited a member',
+  'invitation.revoked': 'revoked an invitation',
+  'user.role_changed': 'changed a role',
+};
+const describe = (action: string) => ACTION_LABEL[action] ?? action.replace(/[._]/g, ' ');
 
 export default function AdminDashboard() {
   const { user } = useAuth();
@@ -52,7 +65,7 @@ export default function AdminDashboard() {
   const { usage, users, system, recent } = data;
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 py-8 lg:px-8 lg:py-section">
+    <div className="mx-auto w-full max-w-content px-4 py-8 sm:px-6 lg:px-10 lg:py-12">
       <PageHeader
         eyebrow="Administration"
         title="Overview"
@@ -66,15 +79,15 @@ export default function AdminDashboard() {
         <div className="mt-6"><Notice tone="error" title="This organization is suspended">Members cannot sign in or ask questions until it is reactivated.</Notice></div>
       )}
 
-      <Card className="mt-8">
-        <dl className="grid grid-cols-2 gap-6 lg:grid-cols-4">
+      <Card tone="band" radius="lg" className="mt-8 sm:p-8 lg:p-10">
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-8 lg:grid-cols-4">
           {users ? (
             <>
               <Figure label="Members" value={users.active_users} hint={`${users.total_users - users.active_users} deactivated`} />
               <Figure label="Administrators" value={users.admin_users} hint={`${users.total_users - users.verified_users} unverified email${users.total_users - users.verified_users === 1 ? '' : 's'}`} />
             </>
           ) : (
-            <><Skeleton className="h-16" /><Skeleton className="h-16" /></>
+            <><Skeleton className="h-20 bg-band-on/10" /><Skeleton className="h-20 bg-band-on/10" /></>
           )}
           {system ? (
             <>
@@ -82,14 +95,14 @@ export default function AdminDashboard() {
               <Figure label="Indexed passages" value={system.total_chunks.toLocaleString()} />
             </>
           ) : (
-            <><Skeleton className="h-16" /><Skeleton className="h-16" /></>
+            <><Skeleton className="h-20 bg-band-on/10" /><Skeleton className="h-20 bg-band-on/10" /></>
           )}
         </dl>
       </Card>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <Card>
-          <SectionHeading actions={<Link to="/admin/usage" className="text-small font-semibold">Details</Link>}>Plan limits</SectionHeading>
+          <SectionHeader actions={<Link to="/admin/usage" className="text-caption font-medium text-ink underline">Details</Link>} title="Plan limits" className="mb-5" />
           {usage ? (
             <div className="space-y-5">
               <QuotaMeter label="Members" entry={usage.quotas.users} />
@@ -102,18 +115,18 @@ export default function AdminDashboard() {
         </Card>
 
         <Card>
-          <SectionHeading actions={<Link to="/admin/audit" className="text-small font-semibold">Full log</Link>}>Recent activity</SectionHeading>
+          <SectionHeader actions={<Link to="/admin/audit" className="text-caption font-medium text-ink underline">Full log</Link>} title="Recent activity" className="mb-5" />
           {recent === null ? (
             <div className="space-y-3">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-8" />)}</div>
           ) : recent.length === 0 ? (
-            <p className="text-small text-ink-muted">Nothing recorded yet.</p>
+            <p className="text-caption text-ink-muted">Nothing recorded yet.</p>
           ) : (
             <ol className="space-y-3">
               {recent.map((event) => (
-                <li key={event.id} className="flex items-baseline justify-between gap-3 text-small">
+                <li key={event.id} className="flex items-baseline justify-between gap-3 text-caption">
                   <span className="min-w-0 truncate text-ink">
-                    <span className="font-semibold">{event.actor_email ?? 'System'}</span>{' '}
-                    <span className="text-ink-muted">{event.action.replace(/[._]/g, ' ')}</span>
+                    <span className="font-medium">{event.actor_email ?? 'System'}</span>{' '}
+                    <span className="text-ink-muted">{describe(event.action)}</span>
                   </span>
                   <time dateTime={event.created_at} className="shrink-0 text-caption text-ink-muted">
                     {formatDistanceToNow(new Date(event.created_at), { addSuffix: true })}
@@ -125,19 +138,19 @@ export default function AdminDashboard() {
         </Card>
       </div>
 
-      <nav aria-label="Administration sections" className="mt-section">
-        <h2 className="text-heading-sm font-heavy">Manage</h2>
+      <nav aria-label="Administration sections" className="mt-12 lg:mt-16">
+        <h2 className="mono-label">Manage</h2>
         <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {SECTIONS.map((s) => (
             <li key={s.to}>
-              <Link to={s.to} className="group flex h-full items-start gap-3 rounded-md border border-hairline bg-canvas p-4 text-ink transition-colors hover:border-field-border hover:no-underline">
-                <span className="mt-0.5 text-ink-muted" aria-hidden>{s.icon}</span>
+              <Link to={s.to} className="group flex h-full items-start gap-3 rounded-md bg-surface p-5 text-ink transition-colors hover:bg-surface-strong hover:no-underline">
+                <span className="mt-0.5 text-ink" aria-hidden>{s.icon}</span>
                 <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1 font-semibold">
+                  <span className="flex items-center gap-1 font-medium">
                     {s.title}
                     <ArrowRight className="h-4 w-4 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
                   </span>
-                  <span className="mt-1 block text-small text-ink-muted">{s.text}</span>
+                  <span className="mt-1 block text-caption text-ink-muted">{s.text}</span>
                 </span>
               </Link>
             </li>

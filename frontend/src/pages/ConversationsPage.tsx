@@ -39,7 +39,7 @@ function Snippet({ text }: { text: string }) {
         const [match, rest = ''] = part.split(HIGHLIGHT_END);
         return (
           <span key={i}>
-            <mark className="rounded-[2px] bg-highlight px-0.5 text-ink">{match}</mark>
+            <mark className="rounded-xs bg-accent/40 px-0.5 text-ink">{match}</mark>
             {rest}
           </span>
         );
@@ -223,8 +223,9 @@ export default function ConversationsPage() {
       }[view];
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 py-8 lg:px-8 lg:py-section">
+    <div className="mx-auto w-full max-w-content px-4 py-8 sm:px-6 lg:px-10 lg:py-12">
       <PageHeader
+        eyebrow="Workspace"
         title="Conversations"
         description={stats ? `${stats.total} conversation${stats.total === 1 ? '' : 's'} · ${stats.messages} messages` : 'Everything you have asked, searchable.'}
         actions={<Button leading={<Plus className="h-4 w-4" />} onClick={() => navigate('/chat')}>New chat</Button>}
@@ -262,13 +263,13 @@ export default function ConversationsPage() {
 
       {items.length > 0 && (
         <div className="mt-4 flex min-h-[40px] items-center justify-between gap-3">
-          <label className="inline-flex cursor-pointer items-center gap-2 text-small text-ink-muted">
-            <input type="checkbox" className="h-4 w-4 accent-[rgb(var(--primary))]" checked={allSelected}
+          <label className="inline-flex cursor-pointer items-center gap-2 text-caption text-ink-muted">
+            <input type="checkbox" className="h-4 w-4 accent-[rgb(var(--c-primary))]" checked={allSelected}
               onChange={() => setSelected(allSelected ? new Set() : new Set(items.map((c) => c.id)))} />
             {selected.size ? `${selected.size} selected` : 'Select all'}
           </label>
           {selected.size > 0 && (isTrash ? (
-            <Button size="sm" variant="secondary" leading={<RotateCcw className="h-4 w-4" />} onClick={() => restore([...selected])}>
+            <Button size="sm" variant="outline" leading={<RotateCcw className="h-4 w-4" />} onClick={() => restore([...selected])}>
               Restore selected
             </Button>
           ) : (
@@ -285,7 +286,7 @@ export default function ConversationsPage() {
             {[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-20" />)}
           </div>
         ) : loadError ? (
-          <Notice tone="error" action={<Button size="sm" variant="secondary" onClick={load}>Try again</Button>}>{loadError}</Notice>
+          <Notice tone="error" action={<Button size="sm" variant="outline" onClick={load}>Try again</Button>}>{loadError}</Notice>
         ) : items.length === 0 ? (
           <EmptyState
             icon={<MessageSquare className="h-8 w-8" />}
@@ -295,13 +296,13 @@ export default function ConversationsPage() {
             {emptyText}
           </EmptyState>
         ) : (
-          <ul className="divide-y divide-hairline rounded-md border border-hairline bg-canvas">
+          <ul className="divide-y divide-border rounded-md border border-border bg-canvas">
             {items.map((conv) => {
               const isBusy = busy.has(conv.id);
               const isRenaming = renaming?.id === conv.id;
               return (
-                <li key={conv.id} className={cn('flex items-start gap-3 px-4 py-4', isBusy && 'opacity-60', selected.has(conv.id) && 'bg-canvas-soft')}>
-                  <input type="checkbox" className="mt-1 h-4 w-4 accent-[rgb(var(--primary))]" checked={selected.has(conv.id)}
+                <li key={conv.id} className={cn('flex items-start gap-3 px-4 py-4', isBusy && 'opacity-60', selected.has(conv.id) && 'bg-surface')}>
+                  <input type="checkbox" className="mt-1 h-4 w-4 accent-[rgb(var(--c-primary))]" checked={selected.has(conv.id)}
                     onChange={() => toggle(conv.id)} aria-label={`Select “${conv.title}”`} />
                   <div className="min-w-0 flex-1">
                     {isRenaming ? (
@@ -316,15 +317,15 @@ export default function ConversationsPage() {
                         className="min-h-[36px] py-1.5"
                       />
                     ) : isTrash ? (
-                      <p className="truncate font-semibold text-ink">{conv.title}</p>
+                      <p className="truncate font-medium text-ink">{conv.title}</p>
                     ) : (
                       <Link to={`/chat/${conv.id}`} className="flex items-center gap-2 text-ink hover:underline">
                         {conv.is_pinned && <Pin className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-label="Pinned" />}
-                        <span className="truncate font-semibold">{conv.title}</span>
+                        <span className="truncate font-medium">{conv.title}</span>
                       </Link>
                     )}
                     {(conv.snippet || conv.preview) && (
-                      <p className="mt-1 line-clamp-2 text-small text-ink-muted">
+                      <p className="mt-1 line-clamp-2 text-caption text-ink-muted">
                         {conv.snippet ? <Snippet text={conv.snippet} /> : conv.preview}
                       </p>
                     )}
@@ -370,7 +371,7 @@ export default function ConversationsPage() {
 
       {cursor && !loading && (
         <div className="mt-6 flex justify-center">
-          <Button variant="secondary" loading={loadingMore} onClick={loadMore}>Load more</Button>
+          <Button variant="outline" loading={loadingMore} onClick={loadMore}>Load more</Button>
         </div>
       )}
 

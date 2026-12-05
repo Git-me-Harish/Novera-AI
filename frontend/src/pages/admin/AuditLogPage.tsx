@@ -65,12 +65,12 @@ function Row({ event }: { event: AuditEvent }) {
   return (
     <li>
       <details className="group">
-        <summary className="grid cursor-pointer list-none grid-cols-[1fr_auto] gap-x-4 gap-y-1 px-4 py-3 hover:bg-canvas-soft sm:grid-cols-[10rem_1fr_auto]">
-          <time dateTime={event.created_at} className="text-caption tabular-nums text-ink-muted sm:text-small">
+        <summary className="grid cursor-pointer list-none grid-cols-[1fr_auto] gap-x-4 gap-y-1 px-4 py-3 hover:bg-surface sm:grid-cols-[10rem_1fr_auto]">
+          <time dateTime={event.created_at} className="text-caption tabular-nums text-ink-muted sm:text-caption">
             {format(new Date(event.created_at), 'd MMM yyyy, HH:mm:ss')}
           </time>
-          <span className="col-span-2 row-start-2 min-w-0 text-small text-ink sm:col-span-1 sm:row-start-auto">
-            <span className="font-semibold">{event.actor_email ?? 'System'}</span>{' '}
+          <span className="col-span-2 row-start-2 min-w-0 text-caption text-ink sm:col-span-1 sm:row-start-auto">
+            <span className="font-medium">{event.actor_email ?? 'System'}</span>{' '}
             <span className="text-ink-muted">{label.charAt(0).toLowerCase() + label.slice(1)}</span>
             {typeof event.details?.email === 'string' && <span className="text-ink-muted"> · {event.details.email}</span>}
             {typeof event.details?.filename === 'string' && <span className="text-ink-muted"> · {event.details.filename}</span>}
@@ -79,7 +79,7 @@ function Row({ event }: { event: AuditEvent }) {
             {event.outcome !== 'success' && <Badge tone={OUTCOME_TONE[event.outcome]}>{event.outcome}</Badge>}
           </span>
         </summary>
-        <dl className="grid gap-x-6 gap-y-2 border-t border-hairline bg-canvas-soft px-4 py-3 text-caption sm:grid-cols-[10rem_1fr]">
+        <dl className="grid gap-x-6 gap-y-2 border-t border-border bg-surface px-4 py-3 text-caption sm:grid-cols-[10rem_1fr]">
           {[
             ['Action', event.action],
             ['Role', event.actor_role],
@@ -162,7 +162,7 @@ export default function AuditLogPage() {
   const filtered = Boolean(category || outcome || since || until);
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 py-8 lg:px-8 lg:py-section">
+    <div className="mx-auto w-full max-w-content px-4 py-8 sm:px-6 lg:px-10 lg:py-12">
       <PageHeader
         eyebrow="Administration"
         title="Audit log"
@@ -191,7 +191,7 @@ export default function AuditLogPage() {
         </Field>
       </div>
       {filtered && (
-        <button type="button" className="mt-3 text-small font-semibold text-link hover:underline"
+        <button type="button" className="mt-3 text-caption font-medium text-link hover:underline"
           onClick={() => { setCategory(''); setOutcome(''); setSince(''); setUntil(''); }}>
           Clear filters
         </button>
@@ -201,20 +201,20 @@ export default function AuditLogPage() {
         {loading ? (
           <div className="space-y-2">{[0, 1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-12" />)}</div>
         ) : error && items.length === 0 ? (
-          <Notice tone="error" action={<Button size="sm" variant="secondary" onClick={load}>Try again</Button>}>{error}</Notice>
+          <Notice tone="error" action={<Button size="sm" variant="outline" onClick={load}>Try again</Button>}>{error}</Notice>
         ) : items.length === 0 ? (
           <EmptyState icon={<ScrollText className="h-8 w-8" />} title={filtered ? 'No matching events' : 'No activity yet'}>
             {filtered ? 'Try a wider date range or another filter.' : 'Sign-ins, member changes, uploads and settings changes appear here.'}
           </EmptyState>
         ) : (
           <>
-            <ol className="divide-y divide-hairline rounded-md border border-hairline bg-canvas">
+            <ol className="divide-y divide-border rounded-md border border-border bg-canvas">
               {items.map((event) => <Row key={event.id} event={event} />)}
             </ol>
             {error && <div className="mt-4"><Notice tone="error">{error}</Notice></div>}
             {cursor && (
               <div className="mt-6 flex justify-center">
-                <Button variant="secondary" loading={loadingMore} onClick={more}>Load older events</Button>
+                <Button variant="outline" loading={loadingMore} onClick={more}>Load older events</Button>
               </div>
             )}
           </>

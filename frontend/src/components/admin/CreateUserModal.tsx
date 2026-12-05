@@ -64,7 +64,7 @@ export default function CreateUserModal({ onClose, onCreated }: { onClose: () =>
       description="Use this when email is not available. Share the password securely; the member should change it after signing in."
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
           <Button type="submit" form="create-user" loading={saving}>Create account</Button>
         </>
       }

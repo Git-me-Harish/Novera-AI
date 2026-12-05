@@ -43,7 +43,7 @@ export default function ChangePasswordModal({ onClose }: { onClose: () => void }
       title="Change password"
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
           <Button type="submit" form="change-password" loading={saving}>Change password</Button>
         </>
       }

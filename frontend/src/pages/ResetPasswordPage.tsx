@@ -33,7 +33,7 @@ export default function ResetPasswordPage() {
 
   if (tokenState === 'invalid' || !token) {
     return (
-      <AuthLayout title="This reset link has expired" footer={<Link to="/login" className="font-semibold">Back to sign in</Link>}>
+      <AuthLayout title="This reset link has expired" footer={<Link to="/login" className="font-medium text-ink underline">Back to sign in</Link>}>
         <p className="text-body text-ink-muted">Reset links work once and expire after 15 minutes.</p>
         <Link to="/forgot-password" className="mt-6 inline-flex">
           <Button>Request a new link</Button>
@@ -60,7 +60,7 @@ export default function ResetPasswordPage() {
   };
 
   return (
-    <AuthLayout title="Choose a new password" footer={<Link to="/login" className="font-semibold">Back to sign in</Link>}>
+    <AuthLayout title="Choose a new password" footer={<Link to="/login" className="font-medium text-ink underline">Back to sign in</Link>}>
       <form onSubmit={submit} className="space-y-5" noValidate>
         {error && <Notice tone="error">{error}</Notice>}
         <Field label="New password">

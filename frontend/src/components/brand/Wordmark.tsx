@@ -1,33 +1,26 @@
-import { useBrand } from '../../contexts/BrandContext';
-import { useTheme } from '../../contexts/ThemeContext';
+import { useAppearance } from '../../contexts/AppearanceContext';
 import { getFullAssetUrl } from '../../utils/apiBase';
 import { cn } from '../../ui';
 
 /**
- * The organization's mark. The brand colour appears here and nowhere else
- * (Design.md). A logo, when set, replaces the text wordmark; the dark logo is
- * used on the dark theme when provided.
+ * The organization's mark: its logo (the dark-theme logo on dark surfaces,
+ * when provided), otherwise the product name set in the display face.
  */
-export function Wordmark({ size = 'md', className }: { size?: 'md' | 'lg'; className?: string }) {
-  const { brand } = useBrand();
-  const { resolved } = useTheme();
-  const logo = resolved === 'dark' ? brand.logoDarkUrl || brand.logoUrl : brand.logoUrl;
-
+export function Wordmark({ size = 'md', onBand = false, className }: { size?: 'sm' | 'md' | 'lg'; onBand?: boolean; className?: string }) {
+  const { brand, mode } = useAppearance();
+  const dark = onBand || mode === 'dark';
+  const logo = dark ? brand.logoDarkUrl || brand.logoUrl : brand.logoUrl;
+  const height = size === 'lg' ? 'h-10' : size === 'sm' ? 'h-6' : 'h-7';
   if (logo) {
-    return (
-      <img
-        src={getFullAssetUrl(logo)}
-        alt={brand.appName}
-        className={cn('w-auto object-contain', size === 'lg' ? 'h-10' : 'h-7', className)}
-      />
-    );
+    return <img src={getFullAssetUrl(logo)} alt={brand.appName} className={cn('w-auto max-w-[180px] object-contain object-left', height, className)} />;
   }
   return (
     <span
       className={cn(
-        'font-heavy text-brand',
-        size === 'lg' ? 'text-heading-lg' : 'text-heading-sm',
-        className
+        'font-display tracking-[-0.02em]',
+        size === 'lg' ? 'text-heading-lg' : size === 'sm' ? 'text-body-lg' : 'text-heading-sm',
+        onBand ? 'text-band-on' : 'text-ink',
+        className,
       )}
     >
       {brand.appName}

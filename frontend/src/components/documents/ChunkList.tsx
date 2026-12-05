@@ -25,7 +25,7 @@ export default function ChunkList({ chunks, onOpen }: { chunks: ChunkData[]; onO
   return (
     <section aria-labelledby="chunks-heading">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <h2 id="chunks-heading" className="text-heading-sm font-heavy">Chunks</h2>
+        <h2 id="chunks-heading" className="font-display text-heading-sm">Chunks</h2>
         <div className="relative sm:w-80">
           <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" aria-hidden />
           <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search chunk text" aria-label="Search chunks" className="pl-11 pr-11" />
@@ -54,17 +54,17 @@ export default function ChunkList({ chunks, onOpen }: { chunks: ChunkData[]; onO
           {query ? 'Try different words.' : filter === 'edited' ? 'No chunk has been edited yet.' : 'This document has no chunks.'}
         </EmptyState>
       ) : (
-        <ol className="mt-4 divide-y divide-hairline rounded-md border border-hairline bg-canvas">
+        <ol className="mt-4 divide-y divide-border rounded-md border border-border bg-canvas">
           {visible.map((chunk) => (
             <li key={chunk.id}>
               <button
                 type="button"
                 onClick={() => onOpen(chunk)}
-                className="block w-full px-4 py-4 text-left transition-colors hover:bg-canvas-soft focus-visible:bg-canvas-soft"
+                className="block w-full px-4 py-4 text-left transition-colors hover:bg-surface focus-visible:bg-surface"
               >
                 <span className="flex items-start justify-between gap-3">
                   <span className="min-w-0">
-                    <span className="block truncate font-semibold text-ink">{chunkTitle(chunk)}</span>
+                    <span className="block truncate font-medium text-ink">{chunkTitle(chunk)}</span>
                     <span className="mt-0.5 block text-caption text-ink-muted">
                       #{chunk.chunk_index + 1}
                       {chunk.page_numbers.length > 0 && <> · page {chunk.page_numbers.join(', ')}</>}
@@ -73,7 +73,7 @@ export default function ChunkList({ chunks, onOpen }: { chunks: ChunkData[]; onO
                   </span>
                   {chunk.is_edited && <Badge tone="warning" className="shrink-0">Edited{chunk.edit_count > 1 ? ` ×${chunk.edit_count}` : ''}</Badge>}
                 </span>
-                <span className="mt-2 line-clamp-2 block text-small text-ink-muted">{chunk.content}</span>
+                <span className="mt-2 line-clamp-2 block text-caption text-ink-muted">{chunk.content}</span>
               </button>
             </li>
           ))}

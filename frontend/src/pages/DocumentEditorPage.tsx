@@ -9,13 +9,13 @@ import ChunkList from '../components/documents/ChunkList';
 import ChunkEditor from '../components/documents/ChunkEditor';
 import EditHistoryModal from '../components/documents/EditHistoryModal';
 import DocumentMetadataEditor from '../components/documents/DocumentMetadataEditor';
-import { Badge, Button, EmptyState, Modal, PageHeader, PageLoader, PixelLoader } from '../ui';
+import { Badge, Button, EmptyState, Modal, PageHeader, PageLoader, WorkingIndicator } from '../ui';
 
 function Stat({ label, value }: { label: string; value: string | number }) {
   return (
     <div className="min-w-0">
       <dt className="text-caption text-ink-muted">{label}</dt>
-      <dd className="mt-0.5 text-heading-sm font-heavy tabular-nums text-ink">{value}</dd>
+      <dd className="mt-0.5 font-display text-heading-sm tabular-nums text-ink">{value}</dd>
     </div>
   );
 }
@@ -98,11 +98,11 @@ export default function DocumentEditorPage() {
 
   if (error || !info) {
     return (
-      <div className="mx-auto w-full max-w-5xl px-4 py-section lg:px-8">
+      <div className="mx-auto w-full max-w-content px-4 py-12 sm:px-6 lg:px-10">
         <EmptyState
           icon={<FileWarning className="h-8 w-8" />}
           title="Document unavailable"
-          action={<Button variant="secondary" onClick={() => load()}>Try again</Button>}
+          action={<Button variant="outline" onClick={() => load()}>Try again</Button>}
         >
           {error ?? 'This document could not be found.'}
         </EmptyState>
@@ -113,12 +113,13 @@ export default function DocumentEditorPage() {
   const titled = chunks.filter((c) => c.title).length;
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 py-8 lg:px-8 lg:py-section">
-      <Link to="/documents" className="mb-6 inline-flex items-center gap-1.5 text-small font-semibold text-ink-muted hover:text-ink">
+    <div className="mx-auto w-full max-w-content px-4 py-8 sm:px-6 lg:px-10 lg:py-12">
+      <Link to="/documents" className="mb-6 inline-flex items-center gap-1.5 text-caption font-medium text-ink-muted hover:text-ink">
         <ArrowLeft className="h-4 w-4" aria-hidden /> Documents
       </Link>
 
       <PageHeader
+        eyebrow="Document"
         title={<span className="break-words">{info.filename}</span>}
         description={
           <span className="flex flex-wrap items-center gap-2">
@@ -129,11 +130,11 @@ export default function DocumentEditorPage() {
         }
         actions={
           <>
-            <Button variant="secondary" leading={<Eye className="h-4 w-4" />} onClick={() => setPreviewing(true)}>Original</Button>
-            {isAdmin && <Button variant="secondary" leading={<Pencil className="h-4 w-4" />} onClick={() => setEditingDetails(true)}>Details</Button>}
+            <Button variant="outline" leading={<Eye className="h-4 w-4" />} onClick={() => setPreviewing(true)}>Original</Button>
+            {isAdmin && <Button variant="outline" leading={<Pencil className="h-4 w-4" />} onClick={() => setEditingDetails(true)}>Details</Button>}
             {isAdmin && (
               <Button
-                variant="secondary"
+                variant="outline"
                 leading={<Sparkles className="h-4 w-4" />}
                 onClick={() => setConfirmTitles(true)}
                 disabled={generating !== null || chunks.length === 0}
@@ -146,12 +147,12 @@ export default function DocumentEditorPage() {
       />
 
       {generating !== null && (
-        <div className="mt-6 rounded-md border border-hairline bg-canvas px-4 py-3">
-          <PixelLoader label={`Writing titles for ${chunks.length} chunks`} startedAt={generating} />
+        <div className="mt-6 rounded-md border border-border bg-canvas px-4 py-3">
+          <WorkingIndicator label={`Writing titles for ${chunks.length} chunks`} startedAt={generating} />
         </div>
       )}
 
-      <dl className="mt-8 grid grid-cols-2 gap-6 rounded-md border border-hairline bg-canvas p-6 sm:grid-cols-4">
+      <dl className="mt-8 grid grid-cols-2 gap-6 rounded-md border border-border bg-canvas p-6 sm:grid-cols-4">
         <Stat label="Pages" value={info.total_pages} />
         <Stat label="Chunks" value={chunks.length} />
         <Stat label="Edited" value={stats ? `${stats.edited_chunks} (${Math.round(stats.edit_percentage)}%)` : '—'} />
@@ -159,7 +160,7 @@ export default function DocumentEditorPage() {
       </dl>
 
       {!isAdmin && (
-        <p className="mt-4 text-small text-ink-muted">You can read every chunk. Administrators can correct text that was extracted badly.</p>
+        <p className="mt-4 text-caption text-ink-muted">You can read every chunk. Administrators can correct text that was extracted badly.</p>
       )}
 
       <div className="mt-section">

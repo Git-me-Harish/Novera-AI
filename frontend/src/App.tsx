@@ -1,16 +1,14 @@
 import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './contexts/AuthContext';
-import { BrandProvider } from './contexts/BrandContext';
+import { AppearanceProvider } from './contexts/AppearanceContext';
 import { ConversationProvider } from './contexts/ConversationContext';
-import { ThemeProvider } from './contexts/ThemeContext';
 import Layout from './components/Layout';
 import ProtectedRoute from './components/ProtectedRoute';
 import ToastContainer from './components/common/ToastContainer';
 import { PageLoader } from './ui';
 
-// Every page is its own chunk: the first load ships only what the route needs
-// (the old single bundle was 719 KB).
+// Every page is its own chunk: the first load ships only what the route needs.
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const RegisterPage = lazy(() => import('./pages/RegisterPage'));
 const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage'));
@@ -27,7 +25,7 @@ const MembersPage = lazy(() => import('./pages/admin/UserManagement'));
 const UsagePage = lazy(() => import('./pages/admin/UsagePage'));
 const AuditLogPage = lazy(() => import('./pages/admin/AuditLogPage'));
 const AISettingsPage = lazy(() => import('./pages/admin/AISettingsPage'));
-const BrandingPage = lazy(() => import('./pages/admin/BrandingPage'));
+const CustomizationPage = lazy(() => import('./pages/admin/CustomizationPage'));
 
 const admin = (page: JSX.Element) => <ProtectedRoute adminOnly>{page}</ProtectedRoute>;
 
@@ -64,10 +62,10 @@ function AppRoutes() {
                       <Route path="/admin/usage" element={admin(<UsagePage />)} />
                       <Route path="/admin/audit" element={admin(<AuditLogPage />)} />
                       <Route path="/admin/ai" element={admin(<AISettingsPage />)} />
-                      <Route path="/admin/branding" element={admin(<BrandingPage />)} />
+                      <Route path="/admin/customization" element={admin(<CustomizationPage />)} />
                       {/* Old bookmarks */}
+                      <Route path="/admin/branding" element={<Navigate to="/admin/customization" replace />} />
                       <Route path="/admin/users" element={<Navigate to="/admin/members" replace />} />
-                      <Route path="/admin/customization" element={<Navigate to="/admin/branding" replace />} />
                       <Route path="*" element={<Navigate to="/chat" replace />} />
                     </Routes>
                   </Suspense>
@@ -83,14 +81,12 @@ function AppRoutes() {
 
 export default function App() {
   return (
-    <ThemeProvider>
-      <AuthProvider>
-        <BrandProvider>
-          <ConversationProvider>
-            <AppRoutes />
-          </ConversationProvider>
-        </BrandProvider>
-      </AuthProvider>
-    </ThemeProvider>
+    <AuthProvider>
+      <AppearanceProvider>
+        <ConversationProvider>
+          <AppRoutes />
+        </ConversationProvider>
+      </AppearanceProvider>
+    </AuthProvider>
   );
 }

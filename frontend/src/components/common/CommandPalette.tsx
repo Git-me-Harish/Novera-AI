@@ -140,10 +140,10 @@ export default function CommandPalette({ isOpen, onClose }: { isOpen: boolean; o
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-start justify-center px-4 pt-[12vh]">
-      <div className="absolute inset-0 bg-ink-deep/50 animate-fade-in" onClick={onClose} aria-hidden />
+      <div className="absolute inset-0 bg-ink/40 animate-fade-in" onClick={onClose} aria-hidden />
       <div role="dialog" aria-modal="true" aria-label="Command palette"
-        className="relative w-full max-w-xl overflow-hidden rounded-md border border-hairline bg-canvas animate-rise-in">
-        <div className="flex items-center gap-3 border-b border-hairline px-4">
+        className="relative w-full max-w-xl overflow-hidden rounded-md border border-border bg-canvas animate-rise-in">
+        <div className="flex items-center gap-3 border-b border-border px-4">
           <Search className="h-4 w-4 text-ink-muted" aria-hidden />
           <input
             ref={input}
@@ -158,16 +158,16 @@ export default function CommandPalette({ isOpen, onClose }: { isOpen: boolean; o
             aria-autocomplete="list"
             className="h-14 flex-1 bg-transparent text-body text-ink placeholder:text-ink-muted/80 focus:outline-none"
           />
-          <kbd className="rounded-xs border border-hairline px-1.5 py-0.5 font-mono text-caption text-ink-muted">Esc</kbd>
+          <kbd className="rounded-xs border border-border px-1.5 py-0.5 font-mono text-caption text-ink-muted">Esc</kbd>
         </div>
         <ul id="command-results" role="listbox" aria-label="Results" className="max-h-[50vh] overflow-y-auto py-2">
-          {commands.length === 0 && <li className="px-4 py-8 text-center text-small text-ink-muted">No results for “{query}”</li>}
+          {commands.length === 0 && <li className="px-4 py-8 text-center text-caption text-ink-muted">No results for “{query}”</li>}
           {groups.map((group) => {
             const items = commands.filter((c) => c.group === group);
             if (!items.length) return null;
             return (
               <li key={group} role="presentation">
-                <p className="px-4 pb-1 pt-3 text-caption font-semibold text-ink-muted">{group}</p>
+                <p className="px-4 pb-1 pt-3 text-caption font-medium text-ink-muted">{group}</p>
                 <ul role="group" aria-label={group}>
                   {items.map((command) => {
                     const index = commands.indexOf(command);
@@ -180,8 +180,8 @@ export default function CommandPalette({ isOpen, onClose }: { isOpen: boolean; o
                         onMouseEnter={() => setActive(index)}
                         onClick={command.run}
                         className={cn(
-                          'mx-2 flex cursor-pointer items-center gap-3 rounded-xs px-3 py-2 text-small',
-                          index === active ? 'bg-canvas-tint text-ink' : 'text-ink'
+                          'mx-2 flex cursor-pointer items-center gap-3 rounded-xs px-3 py-2 text-caption',
+                          index === active ? 'bg-surface-strong text-ink' : 'text-ink'
                         )}
                       >
                         <span className="text-ink-muted" aria-hidden>{command.icon}</span>

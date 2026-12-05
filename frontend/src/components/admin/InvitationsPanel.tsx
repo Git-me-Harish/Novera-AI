@@ -112,7 +112,7 @@ export default function InvitationsPanel({ onChanged }: { onChanged?: () => void
           </Button>
         </form>
         {seats && (
-          <p className={full ? 'mt-4 text-small text-error' : 'mt-4 text-small text-ink-muted'}>
+          <p className={full ? 'mt-4 text-caption text-error' : 'mt-4 text-caption text-ink-muted'}>
             {seats.limit == null
               ? `${seats.used} member${seats.used === 1 ? '' : 's'} · ${pendingCount} pending`
               : full
@@ -128,8 +128,8 @@ export default function InvitationsPanel({ onChanged }: { onChanged?: () => void
           title={`Share this link with ${link.email}`}
           action={
             <div className="flex flex-col gap-2 sm:flex-row">
-              <Input readOnly value={link.invite_url} aria-label="Invitation link" onFocus={(e) => e.target.select()} className="font-mono text-small" />
-              <Button variant="secondary" leading={<Copy className="h-4 w-4" />} onClick={copy}>Copy</Button>
+              <Input readOnly value={link.invite_url} aria-label="Invitation link" onFocus={(e) => e.target.select()} className="font-mono text-caption" />
+              <Button variant="outline" leading={<Copy className="h-4 w-4" />} onClick={copy}>Copy</Button>
               <IconButton label="Dismiss" onClick={() => setLink(null)}><X className="h-4 w-4" /></IconButton>
             </div>
           }
@@ -139,7 +139,7 @@ export default function InvitationsPanel({ onChanged }: { onChanged?: () => void
       )}
 
       <section aria-labelledby="pending-heading">
-        <h2 id="pending-heading" className="text-heading-sm font-heavy">Pending</h2>
+        <h2 id="pending-heading" className="font-display text-heading-sm">Pending</h2>
         <div className="mt-4">
           {error && <div className="mb-4"><Notice tone="error">{error}</Notice></div>}
           {pending === null ? (
@@ -147,11 +147,11 @@ export default function InvitationsPanel({ onChanged }: { onChanged?: () => void
           ) : pending.length === 0 ? (
             <EmptyState icon={<Mail className="h-8 w-8" />} title="No pending invitations">Invitations waiting to be accepted appear here.</EmptyState>
           ) : (
-            <ul className="divide-y divide-hairline rounded-md border border-hairline bg-canvas">
+            <ul className="divide-y divide-border rounded-md border border-border bg-canvas">
               {pending.map((inv) => (
                 <li key={inv.id} className="flex items-center gap-4 px-4 py-3">
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-semibold text-ink">{inv.email}</p>
+                    <p className="truncate font-medium text-ink">{inv.email}</p>
                     <p className="text-caption text-ink-muted">
                       Invited {formatDistanceToNow(new Date(inv.created_at), { addSuffix: true })} · expires{' '}
                       {formatDistanceToNow(new Date(inv.expires_at), { addSuffix: true })}

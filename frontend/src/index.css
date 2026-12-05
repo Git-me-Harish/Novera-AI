@@ -1,58 +1,97 @@
-@import './styles/tokens.css';
-
+/*
+ * Novera base styles. Colour, type, radius and density variables are set by
+ * the theme engine on <html> (src/theme/engine.ts); the defaults below are
+ * the docs/Design.md light theme so the first paint is already correct.
+ */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
+  :root {
+    --c-canvas: 255 255 255;
+    --c-surface: 238 236 231;
+    --c-surface-strong: 226 224 219;
+    --c-ink: 33 33 33;
+    --c-ink-muted: 97 97 97;
+    --c-border: 217 217 221;
+    --c-control: 147 147 159;
+    --c-primary: 23 23 28;
+    --c-on-primary: 255 255 255;
+    --c-accent: 255 119 89;
+    --c-on-accent: 33 33 33;
+    --c-link: 24 99 220;
+    --c-band: 0 60 51;
+    --c-on-band: 255 255 255;
+    --c-focus: 76 110 230;
+    --c-error: 179 0 0;
+    --c-error-wash: 253 236 236;
+    --c-success: 13 92 63;
+    --c-success-wash: 237 252 233;
+    --c-warning: 122 74 0;
+    --c-warning-wash: 255 241 234;
+    --font-display: 'Space Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
+    --font-body: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace;
+    --type-scale: 1;
+    --radius-xs: 4px;
+    --radius-sm: 8px;
+    --radius-md: 16px;
+    --radius-lg: 22px;
+    --radius-pill: 32px;
+    --control-h: 44px;
+    --space: 1;
+    color-scheme: light;
+  }
+
+  :root[data-mode='dark'] {
+    color-scheme: dark;
+  }
+
   html {
     -webkit-text-size-adjust: 100%;
+    text-rendering: optimizeLegibility;
   }
 
   body {
-    @apply bg-canvas-warm text-ink font-sans text-body antialiased;
-    font-feature-settings: 'cv11', 'ss01';
-    letter-spacing: 0;
+    @apply bg-canvas font-sans text-body text-ink antialiased;
+    font-feature-settings: 'ss01', 'cv11';
   }
 
-  /* One focus ring, identical on light and dark surfaces. */
+  h1, h2, h3, h4 {
+    @apply font-normal;
+  }
+
+  a {
+    @apply text-link underline-offset-[3px];
+  }
+  a:hover {
+    @apply underline;
+  }
+
+  /* One focus treatment everywhere: visible for keyboards, never for mouse. */
   :focus-visible {
-    outline: 2px solid rgb(var(--focus));
+    outline: 2px solid rgb(var(--c-focus));
     outline-offset: 2px;
+    border-radius: var(--radius-xs);
   }
   :focus:not(:focus-visible) {
     outline: none;
   }
 
   ::selection {
-    background: rgb(var(--highlight));
-    color: rgb(var(--ink));
+    background: rgb(var(--c-accent) / 0.35);
+    color: rgb(var(--c-ink));
   }
 
-  a {
-    @apply text-link;
-    text-decoration: none;
+  ::placeholder {
+    color: rgb(var(--c-ink-muted) / 0.85);
+    opacity: 1;
   }
 
-  h1, h2, h3, h4 {
-    @apply text-ink;
-  }
-
-  hr {
-    @apply border-hairline;
-  }
-
-  /* Quiet scrollbars that sit on the ladder instead of on top of it. */
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgb(var(--hairline)) transparent;
-  }
-  *::-webkit-scrollbar { width: 10px; height: 10px; }
-  *::-webkit-scrollbar-thumb {
-    background: rgb(var(--hairline));
-    border: 3px solid transparent;
-    border-radius: 9999px;
-    background-clip: padding-box;
+    scrollbar-color: rgb(var(--c-border)) transparent;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -66,53 +105,49 @@
 }
 
 @layer components {
-  /* The system's only ornament: a 40×4 gold rule under the page headline. */
-  .gold-rule {
-    @apply mt-3 block h-1 w-10 bg-gold;
+  /* Design.md "mono label": uppercase technical marker. */
+  .mono-label {
+    @apply font-mono text-label uppercase text-ink-muted;
   }
 
-  /* Display headline register (Georgia) for page titles. */
-  .display-title {
-    @apply font-serif font-normal text-display-sm text-ink lg:text-display-md;
-  }
-
-  /* Full-bleed band padding: the universal rhythm constant. */
-  .band {
-    @apply py-section;
+  /* Rule-separated list (Design.md research-table). */
+  .rule-list > * + * {
+    @apply border-t border-border;
   }
 
   .skeleton {
-    @apply rounded-xs bg-canvas-tint;
-    background-image: linear-gradient(
-      90deg,
-      rgb(var(--canvas-tint)) 0%,
-      rgb(var(--canvas-warm)) 50%,
-      rgb(var(--canvas-tint)) 100%
-    );
-    background-size: 200% 100%;
-    animation: shimmer 1.8s linear infinite;
+    @apply relative overflow-hidden rounded-sm bg-surface;
+  }
+  .skeleton::after {
+    content: '';
+    @apply absolute inset-0 -translate-x-full animate-shimmer;
+    background: linear-gradient(90deg, transparent, rgb(var(--c-canvas) / 0.6), transparent);
   }
 
-  /* Answer and document prose rendered from Markdown. */
+  /* Answer markdown: measured editorial type, rules not boxes. */
   .prose-answer {
-    @apply text-body-loose text-ink;
-    overflow-wrap: anywhere;
+    @apply text-body text-ink;
   }
-  .prose-answer > * + * { @apply mt-3; }
-  .prose-answer h1, .prose-answer h2 { @apply text-heading-md font-heavy mt-6; }
-  .prose-answer h3, .prose-answer h4 { @apply text-heading-sm font-heavy mt-5; }
-  .prose-answer strong { @apply font-bold; }
-  .prose-answer ul { @apply list-disc pl-6 space-y-1; }
-  .prose-answer ol { @apply list-decimal pl-6 space-y-1; }
-  .prose-answer li > p { @apply m-0; }
-  .prose-answer a { @apply text-link; }
-  .prose-answer a:hover { text-decoration: underline; }
-  .prose-answer blockquote { @apply border-l-4 border-hairline pl-4 text-ink-muted; }
-  .prose-answer code { @apply font-mono text-[0.9em] rounded-xs bg-canvas-tint px-1 py-0.5; }
-  .prose-answer pre { @apply font-mono text-small rounded-md bg-canvas-tint p-4 overflow-x-auto; }
+  .prose-answer > * + * { @apply mt-4; }
+  .prose-answer h1, .prose-answer h2 { @apply mt-8 font-display text-heading-md; }
+  .prose-answer h3, .prose-answer h4 { @apply mt-6 font-medium text-body-lg; }
+  .prose-answer ul { @apply list-disc space-y-1.5 pl-6; }
+  .prose-answer ol { @apply list-decimal space-y-1.5 pl-6; }
+  .prose-answer li::marker { @apply text-ink-muted; }
+  .prose-answer strong { @apply font-semibold; }
+  .prose-answer blockquote { @apply border-l-2 border-accent pl-4 text-ink-muted; }
+  .prose-answer code { @apply rounded-xs bg-surface px-1.5 py-0.5 font-mono text-[0.875em]; }
+  .prose-answer pre { @apply overflow-x-auto rounded-sm bg-surface p-4 font-mono text-caption; }
   .prose-answer pre code { @apply bg-transparent p-0; }
-  .prose-answer table { @apply w-full border-collapse text-small; }
-  .prose-answer th { @apply bg-canvas-tint text-left font-semibold px-3 py-2 border-b border-hairline; }
-  .prose-answer td { @apply px-3 py-2 border-b border-hairline align-top; }
-  .prose-answer hr { @apply my-4; }
+  .prose-answer table { @apply block w-full overflow-x-auto border-collapse text-caption; }
+  .prose-answer th { @apply border-b border-ink/40 px-3 py-2 text-left font-medium; }
+  .prose-answer td { @apply border-b border-border px-3 py-2 align-top; }
+  .prose-answer hr { @apply my-6 border-border; }
+}
+
+@layer utilities {
+  .text-balance { text-wrap: balance; }
+  .text-pretty { text-wrap: pretty; }
+  .scrollbar-none { scrollbar-width: none; }
+  .scrollbar-none::-webkit-scrollbar { display: none; }
 }

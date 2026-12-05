@@ -69,7 +69,7 @@ export default function SelectiveExportModal({ conversationId, onClose }: { conv
       description="Choose the messages and a format."
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={exporting}>Cancel</Button>
+          <Button variant="outline" onClick={onClose} disabled={exporting}>Cancel</Button>
           <Button leading={<Download className="h-4 w-4" />} loading={exporting} disabled={!selected.size} onClick={exportNow}>
             Export {selected.size || ''}
           </Button>
@@ -83,12 +83,12 @@ export default function SelectiveExportModal({ conversationId, onClose }: { conv
       ) : (
         <div className="space-y-4">
           <fieldset>
-            <legend className="mb-2 text-small font-semibold text-ink">Format</legend>
-            <div className="inline-flex rounded-sm border border-field-border p-0.5">
+            <legend className="mb-2 text-caption font-medium text-ink">Format</legend>
+            <div className="inline-flex rounded-sm border border-control p-0.5">
               {FORMATS.map((f) => (
                 <label key={f.id} className={cn(
-                  'cursor-pointer rounded-xs px-4 py-1.5 text-small font-semibold transition-colors has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-focus',
-                  format === f.id ? 'bg-primary text-on-primary' : 'text-ink-muted hover:text-ink'
+                  'cursor-pointer rounded-xs px-4 py-1.5 text-caption font-medium transition-colors has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-focus',
+                  format === f.id ? 'bg-primary text-primary-on' : 'text-ink-muted hover:text-ink'
                 )}>
                   <input type="radio" name="export-format" value={f.id} checked={format === f.id} onChange={() => setFormat(f.id)} className="sr-only" />
                   {f.label}
@@ -98,24 +98,24 @@ export default function SelectiveExportModal({ conversationId, onClose }: { conv
           </fieldset>
 
           <div className="flex items-center justify-between">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-small text-ink-muted">
-              <input type="checkbox" className="h-4 w-4 accent-[rgb(var(--primary))]" checked={allSelected}
+            <label className="inline-flex cursor-pointer items-center gap-2 text-caption text-ink-muted">
+              <input type="checkbox" className="h-4 w-4 accent-[rgb(var(--c-primary))]" checked={allSelected}
                 onChange={() => setSelected(allSelected ? new Set() : new Set(messages.map((m) => m.sequence)))} />
               {allSelected ? 'All selected' : `${selected.size} of ${all} selected`}
             </label>
           </div>
 
-          <ul className="max-h-[50vh] divide-y divide-hairline overflow-y-auto rounded-sm border border-hairline">
+          <ul className="max-h-[50vh] divide-y divide-border overflow-y-auto rounded-sm border border-border">
             {messages.map((m) => (
               <li key={m.id}>
-                <label className={cn('flex cursor-pointer items-start gap-3 px-4 py-3', selected.has(m.sequence) && 'bg-canvas-soft')}>
-                  <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-[rgb(var(--primary))]"
+                <label className={cn('flex cursor-pointer items-start gap-3 px-4 py-3', selected.has(m.sequence) && 'bg-surface')}>
+                  <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-[rgb(var(--c-primary))]"
                     checked={selected.has(m.sequence)} onChange={() => toggle(m.sequence)} />
                   <span className="min-w-0">
-                    <span className="block text-caption font-semibold text-ink-muted">
+                    <span className="block text-caption font-medium text-ink-muted">
                       {m.role === 'user' ? 'You' : 'Answer'} · {new Date(m.timestamp).toLocaleString()}
                     </span>
-                    <span className="mt-0.5 line-clamp-2 block text-small text-ink">{m.content}</span>
+                    <span className="mt-0.5 line-clamp-2 block text-caption text-ink">{m.content}</span>
                   </span>
                 </label>
               </li>

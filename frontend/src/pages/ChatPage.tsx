@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
+  ArrowRight,
   BarChart3,
   Download,
   FileDown,
@@ -20,8 +21,8 @@ import AnalyticsModal from '../components/chat/AnalyticsModal';
 import SelectiveExportModal from '../components/chat/SelectiveExportModal';
 import { useConversation } from '../contexts/ConversationContext';
 import { useAuth } from '../contexts/AuthContext';
-import { useBrand } from '../contexts/BrandContext';
-import { Button, IconButton, Input, Menu, Modal, PixelLoader } from '../ui';
+import { useAppearance } from '../contexts/AppearanceContext';
+import { Button, IconButton, Input, Menu, Modal, MonoLabel, Skeleton, WorkingIndicator } from '../ui';
 import { toast } from '../utils/toast';
 
 interface Meta {
@@ -43,7 +44,7 @@ export default function ChatPage() {
   const { conversationId } = useParams();
   const navigate = useNavigate();
   const { isAdmin } = useAuth();
-  const { brand } = useBrand();
+  const { brand } = useAppearance();
   const { setCurrentConversationId, refreshRecent } = useConversation();
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -78,15 +79,17 @@ export default function ChatPage() {
   // Load the conversation from the URL (or reset for a new chat).
   useEffect(() => {
     activeId.current = conversationId ?? null;
+    // This page just created the conversation: the answer, its follow-up
+    // suggestions and any error are already on screen, so keep them.
+    if (conversationId && justCreated.current === conversationId) {
+      justCreated.current = null;
+      return;
+    }
     setSuggestions([]);
     setFailedQuery(null);
     if (!conversationId) {
       setMessages([]);
       setMeta(EMPTY_META);
-      return;
-    }
-    if (justCreated.current === conversationId) {
-      justCreated.current = null; // already on screen
       return;
     }
     let cancelled = false;
@@ -241,7 +244,7 @@ export default function ChatPage() {
     const docs = (documents ?? []).slice(0, 4);
     return docs.map((doc) => {
       const name = doc.filename.replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ');
-      return `Summarize the key points of “${name}”`;
+      return { name, kind: doc.doc_type, prompt: `Summarize the key points of “${name}”` };
     });
   }, [documents]);
 
@@ -250,10 +253,10 @@ export default function ChatPage() {
   return (
     <div className="flex h-full flex-col">
       {conversationId && (
-        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-hairline bg-canvas px-4 lg:h-16 lg:px-6">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-canvas px-4 lg:h-16 lg:px-8">
           {renaming ? (
             <form
-              className="flex flex-1 items-center gap-2"
+              className="flex min-w-0 flex-1 items-center gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
                 setRenaming(false);
@@ -267,13 +270,13 @@ export default function ChatPage() {
                 onChange={(event) => setRenameValue(event.target.value)}
                 onKeyDown={(event) => event.key === 'Escape' && setRenaming(false)}
                 aria-label="Conversation title"
-                className="min-h-[36px] py-1.5"
+                className="h-9 min-h-0"
               />
               <Button type="submit" size="sm">Save</Button>
               <Button size="sm" variant="ghost" onClick={() => setRenaming(false)}>Cancel</Button>
             </form>
           ) : (
-            <h1 className="flex min-w-0 items-center gap-2 text-heading-sm font-heavy">
+            <h1 className="flex min-w-0 items-center gap-2 text-body font-medium text-ink">
               {meta.isPinned && <Pin className="h-4 w-4 shrink-0 text-ink-muted" aria-label="Pinned" />}
               <span className="truncate">{meta.title || 'Conversation'}</span>
             </h1>
@@ -286,11 +289,11 @@ export default function ChatPage() {
                 meta.isPinned
                   ? { label: 'Unpin', icon: <PinOff className="h-4 w-4" />, onSelect: () => updateConversation({ is_pinned: false }) }
                   : { label: 'Pin', icon: <Pin className="h-4 w-4" />, onSelect: () => updateConversation({ is_pinned: true }) },
-                { label: 'Export as Markdown', icon: <Download className="h-4 w-4" />, onSelect: () => download('markdown') },
+                { label: 'Export as Markdown', icon: <Download className="h-4 w-4" />, onSelect: () => download('markdown'), separated: true },
                 { label: 'Export as PDF', icon: <FileDown className="h-4 w-4" />, onSelect: () => download('pdf') },
                 { label: 'Export selected messages…', icon: <ListChecks className="h-4 w-4" />, onSelect: () => setShowSelectiveExport(true) },
-                { label: 'Usage for this conversation', icon: <BarChart3 className="h-4 w-4" />, onSelect: () => setShowAnalytics(true) },
-                { label: 'Delete', icon: <Trash2 className="h-4 w-4" />, danger: true, onSelect: () => setConfirmDelete(true) },
+                { label: 'Usage for this conversation', icon: <BarChart3 className="h-4 w-4" />, onSelect: () => setShowAnalytics(true), separated: true },
+                { label: 'Delete', icon: <Trash2 className="h-4 w-4" />, danger: true, onSelect: () => setConfirmDelete(true), separated: true },
               ]}
               trigger={(props) => (
                 <IconButton {...props} label="Conversation actions">
@@ -303,55 +306,69 @@ export default function ChatPage() {
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto" aria-live="polite" aria-busy={busy || loadingConversation}>
-        <div className="mx-auto w-full max-w-3xl px-4 py-8 lg:px-6">
+        <div className="mx-auto w-full max-w-reading px-4 py-8 sm:px-6 lg:py-12">
           {loadingConversation ? (
-            <div className="space-y-6" aria-label="Loading conversation">
-              {[0, 1, 2].map((i) => <div key={i} className="skeleton h-16" />)}
+            <div className="space-y-8" aria-label="Loading conversation">
+              <Skeleton className="ml-auto h-12 w-2/3" />
+              <div className="space-y-3"><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-11/12" /><Skeleton className="h-4 w-4/5" /></div>
+              <Skeleton className="ml-auto h-12 w-1/2" />
             </div>
           ) : messages.length === 0 ? (
-            <section className="pt-[8vh]">
-              <h1 className="display-title">What would you like to know?</h1>
-              <span className="gold-rule" aria-hidden />
-              <p className="mt-4 max-w-prose text-body-loose font-book text-ink-muted">
-                {brand.appName} answers from your organization's documents and cites every claim, so you can check the source.
+            <section className="pt-[6vh] lg:pt-[10vh]">
+              <MonoLabel>{brand.appName}</MonoLabel>
+              <h1 className="mt-4 font-display text-display-md text-ink text-balance">What would you like to know?</h1>
+              <p className="mt-4 max-w-xl text-body-lg text-ink-muted text-pretty">
+                Answers come from your organization's documents, and every claim links to the passage it relies on.
               </p>
-              {documents && documents.length === 0 ? (
-                <div className="mt-8 rounded-md bg-canvas-soft p-6">
-                  <p className="text-body font-semibold">No documents yet</p>
-                  <p className="mt-1 text-small text-ink-muted">
-                    {isAdmin ? 'Upload documents so answers have something to draw on.' : 'Ask an administrator to upload documents.'}
+              {documents === null ? (
+                <div className="mt-10 grid gap-3 sm:grid-cols-2">
+                  {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24 rounded-md" />)}
+                </div>
+              ) : documents.length === 0 ? (
+                <div className="mt-10 rounded-lg bg-surface p-6 sm:p-8">
+                  <MonoLabel>Getting started</MonoLabel>
+                  <p className="mt-2 font-display text-heading-sm text-ink">No documents yet</p>
+                  <p className="mt-1 max-w-md text-caption text-ink-muted">
+                    {isAdmin ? 'Upload policies, handbooks or reports so answers have something to draw on.' : 'Ask an administrator to upload documents.'}
                   </p>
                   {isAdmin && (
-                    <Link to="/documents" className="mt-4 inline-flex">
-                      <Button leading={<Upload className="h-4 w-4" />}>Upload documents</Button>
-                    </Link>
+                    <Button className="mt-5" leading={<Upload className="h-4 w-4" />} onClick={() => navigate('/documents')}>
+                      Upload documents
+                    </Button>
                   )}
                 </div>
               ) : (
                 starters.length > 0 && (
-                  <div className="mt-8">
-                    <p className="mb-3 text-label font-semibold text-ink-muted">Start with one of your documents</p>
-                    <div className="grid gap-2 md:grid-cols-2">
+                  <div className="mt-10">
+                    <MonoLabel as="h2" className="mb-3">Start with one of your documents</MonoLabel>
+                    <ul className="grid gap-3 sm:grid-cols-2">
                       {starters.map((starter) => (
-                        <button
-                          key={starter}
-                          type="button"
-                          onClick={() => send(starter)}
-                          className="rounded-md border border-hairline bg-canvas p-4 text-left text-small text-ink transition-colors hover:border-ink"
-                        >
-                          {starter}
-                        </button>
+                        <li key={starter.prompt}>
+                          <button
+                            type="button"
+                            onClick={() => send(starter.prompt)}
+                            className="group flex h-full w-full flex-col justify-between gap-4 rounded-md bg-surface p-4 text-left transition-colors hover:bg-surface-strong sm:p-5"
+                          >
+                            <span className="text-caption text-ink">
+                              Summarize the key points of <span className="font-medium">{starter.name}</span>
+                            </span>
+                            <span className="flex items-center justify-between">
+                              <span className="mono-label">{starter.kind || 'Document'}</span>
+                              <ArrowRight className="h-4 w-4 text-ink-muted transition-transform group-hover:translate-x-0.5 group-hover:text-ink" aria-hidden />
+                            </span>
+                          </button>
+                        </li>
                       ))}
-                    </div>
+                    </ul>
                   </div>
                 )
               )}
             </section>
           ) : (
-            <div className="space-y-8">
+            <div className="space-y-10">
               {meta.hasMoreBefore && (
                 <div className="flex justify-center">
-                  <Button variant="ghost" size="sm" loading={loadingEarlier} onClick={loadEarlier}>
+                  <Button variant="outline" size="sm" loading={loadingEarlier} onClick={loadEarlier}>
                     Load earlier messages
                   </Button>
                 </div>
@@ -359,27 +376,29 @@ export default function ChatPage() {
               {messages.map((message, index) => (
                 <MessageBubble key={`${message.timestamp}-${index}`} message={message} />
               ))}
-              {busy && <PixelLoader label="Searching your documents and writing an answer" startedAt={busySince ?? undefined} />}
+              {busy && <WorkingIndicator label="Searching your documents and writing an answer" startedAt={busySince ?? undefined} />}
               {failedQuery && !busy && (
-                <Button variant="secondary" size="sm" leading={<RotateCcw className="h-4 w-4" />} onClick={retry}>
-                  Retry
+                <Button variant="outline" size="sm" leading={<RotateCcw className="h-4 w-4" />} onClick={retry}>
+                  Try again
                 </Button>
               )}
               {lastIsAnswer && !busy && suggestions.length > 0 && (
                 <div>
-                  <p className="mb-2 text-caption font-semibold text-ink-muted">Follow up</p>
-                  <div className="flex flex-wrap gap-2">
+                  <MonoLabel as="h2" className="mb-3">Follow up</MonoLabel>
+                  <ul className="flex flex-col gap-2">
                     {suggestions.slice(0, 4).map((suggestion) => (
-                      <button
-                        key={suggestion}
-                        type="button"
-                        onClick={() => send(suggestion)}
-                        className="rounded-xs border border-hairline bg-canvas px-3 py-2 text-left text-small text-ink transition-colors hover:border-ink"
-                      >
-                        {suggestion}
-                      </button>
+                      <li key={suggestion}>
+                        <button
+                          type="button"
+                          onClick={() => send(suggestion)}
+                          className="group flex w-full items-center justify-between gap-3 border-b border-border py-2.5 text-left text-caption text-ink transition-colors hover:border-ink"
+                        >
+                          {suggestion}
+                          <ArrowRight className="h-4 w-4 shrink-0 text-ink-muted group-hover:text-ink" aria-hidden />
+                        </button>
+                      </li>
                     ))}
-                  </div>
+                  </ul>
                 </div>
               )}
             </div>
@@ -388,11 +407,11 @@ export default function ChatPage() {
         </div>
       </div>
 
-      <div className="shrink-0 border-t border-hairline bg-canvas-warm">
-        <div className="mx-auto w-full max-w-3xl px-4 py-4 lg:px-6">
+      <div className="shrink-0 bg-canvas pb-[env(safe-area-inset-bottom)]">
+        <div className="mx-auto w-full max-w-reading px-4 pb-3 pt-2 sm:px-6 sm:pb-5">
           <PromptBar ref={prompt} value={input} onChange={setInput} onSubmit={() => send()} busy={busy} />
-          <p className="mt-2 text-center text-caption text-ink-muted">
-            Answers come from your organization's documents. Check the cited sources for important decisions.
+          <p className="mt-2 text-center text-micro text-ink-muted">
+            Answers can be wrong. Check the cited sources before important decisions.
           </p>
         </div>
       </div>

@@ -65,7 +65,7 @@ export default function DocumentMetadataEditor({
       description="Changes apply to the next question. Nothing is re-indexed."
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
           <Button type="submit" form="document-details" loading={saving} disabled={!changed || !!nameProblem || !!typeProblem}>Save</Button>
         </>
       }

@@ -1,11 +1,11 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { KeyRound, Monitor, Moon, Sun } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { useAuth } from '../contexts/AuthContext';
-import { useTheme, type ThemePreference } from '../contexts/ThemeContext';
+import { useAppearance, type ModePreference } from '../contexts/AppearanceContext';
 import api, { errorMessage } from '../services/api';
 import ChangePasswordModal from '../components/profile/ChangePasswordModal';
-import { Badge, Button, Card, Field, Input, Notice, PageHeader, SectionHeading, cn } from '../ui';
+import { Avatar, Badge, Button, Field, Input, Notice, PageHeader, Segmented } from '../ui';
 import { toast } from '../utils/toast';
 
 const ROLE_LABEL: Record<string, string> = {
@@ -15,24 +15,28 @@ const ROLE_LABEL: Record<string, string> = {
   user: 'Member',
 };
 
-const THEMES: { id: ThemePreference; label: string; icon: JSX.Element }[] = [
-  { id: 'system', label: 'Match system', icon: <Monitor className="h-4 w-4" /> },
-  { id: 'light', label: 'Light', icon: <Sun className="h-4 w-4" /> },
-  { id: 'dark', label: 'Dark', icon: <Moon className="h-4 w-4" /> },
+const MODES: { id: ModePreference; label: ReactNode }[] = [
+  { id: 'light', label: <><Sun className="h-4 w-4" aria-hidden /> Light</> },
+  { id: 'dark', label: <><Moon className="h-4 w-4" aria-hidden /> Dark</> },
+  { id: 'system', label: <><Monitor className="h-4 w-4" aria-hidden /> Device</> },
 ];
 
-function Initials({ name }: { name: string }) {
-  const letters = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join('');
+/** A settings row: what it is on the left, the controls on the right (stacked on phones). */
+function Row({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
   return (
-    <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-canvas-tint text-heading-sm font-heavy text-ink" aria-hidden>
-      {letters || '?'}
-    </span>
+    <section className="grid gap-4 border-t border-border py-8 lg:grid-cols-[16rem_minmax(0,1fr)] lg:gap-10" aria-label={title}>
+      <div>
+        <h2 className="font-display text-heading-sm text-ink">{title}</h2>
+        {description && <p className="mt-1 text-caption text-ink-muted text-pretty">{description}</p>}
+      </div>
+      <div className="min-w-0">{children}</div>
+    </section>
   );
 }
 
 export default function ProfilePage() {
   const { user, updateProfile } = useAuth();
-  const { preference, setPreference } = useTheme();
+  const { preference, setPreference, darkAvailable } = useAppearance();
   const [fullName, setFullName] = useState(user?.full_name ?? '');
   const [saving, setSaving] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
@@ -70,63 +74,53 @@ export default function ProfilePage() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 py-8 lg:px-8 lg:py-section">
-      <PageHeader title="Profile" description="Your account, sign-in and appearance." />
+    <div className="mx-auto w-full max-w-content px-4 py-8 sm:px-6 lg:px-10 lg:py-12">
+      <PageHeader eyebrow="Account" title="Profile" description="Your details, sign-in and appearance." />
 
-      <div className="mt-8 space-y-6">
-        <Card>
-          <div className="flex items-center gap-4">
-            {user.avatar_url ? (
-              <img src={user.avatar_url} alt="" referrerPolicy="no-referrer" className="h-16 w-16 shrink-0 rounded-full object-cover" />
-            ) : (
-              <Initials name={display} />
-            )}
-            <div className="min-w-0">
-              <p className="truncate text-heading-sm font-heavy text-ink">{display}</p>
-              <p className="truncate text-small text-ink-muted">{user.email}</p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                <Badge>{ROLE_LABEL[user.role] ?? user.role}</Badge>
-                {user.is_verified ? <Badge tone="success">Email verified</Badge> : <Badge tone="warning">Email not verified</Badge>}
-              </div>
-            </div>
-          </div>
+      <div className="mt-10 flex flex-col gap-5 rounded-lg bg-surface p-5 sm:flex-row sm:items-center sm:p-8">
+        <Avatar name={display} src={user.avatar_url} size="lg" />
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-display text-heading-md text-ink">{display}</p>
+          <p className="truncate text-caption text-ink-muted">{user.email}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Badge tone="outline">{ROLE_LABEL[user.role] ?? user.role}</Badge>
+          {user.is_verified ? <Badge tone="success">Email verified</Badge> : <Badge tone="warning">Email not verified</Badge>}
+        </div>
+      </div>
 
-          {!user.is_verified && (
-            <div className="mt-6">
-              <Notice
-                tone="warning"
-                action={!resent && <Button size="sm" variant="secondary" loading={resending} onClick={resend}>Send verification email</Button>}
-              >
-                {resent
-                  ? `A verification link is on its way to ${user.email}.`
-                  : 'Verify your email address to change your password and receive account notices.'}
-              </Notice>
-            </div>
-          )}
+      {!user.is_verified && (
+        <Notice
+          className="mt-6"
+          tone="warning"
+          action={!resent && <Button size="sm" variant="outline" loading={resending} onClick={resend}>Send verification email</Button>}
+        >
+          {resent
+            ? `A verification link is on its way to ${user.email}.`
+            : 'Verify your email address to change your password and receive account notices.'}
+        </Notice>
+      )}
 
-          <form onSubmit={save} className="mt-6 border-t border-hairline pt-6">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Full name">
-                <Input value={fullName} onChange={(e) => setFullName(e.target.value)} maxLength={255} autoComplete="name" />
-              </Field>
-              <Field label="Username" hint="Usernames cannot be changed.">
-                <Input value={user.username} disabled readOnly />
-              </Field>
-            </div>
-            <div className="mt-4 flex justify-end">
-              <Button type="submit" loading={saving} disabled={!nameChanged}>Save</Button>
-            </div>
+      <div className="mt-10">
+        <Row title="Details" description="How you appear to others in your organization.">
+          <form onSubmit={save} className="max-w-xl space-y-5">
+            <Field label="Full name">
+              <Input value={fullName} onChange={(e) => setFullName(e.target.value)} maxLength={255} autoComplete="name" />
+            </Field>
+            <Field label="Username" hint="Usernames cannot be changed.">
+              <Input value={user.username} disabled readOnly />
+            </Field>
+            <Button type="submit" loading={saving} disabled={!nameChanged}>Save changes</Button>
           </form>
-        </Card>
+        </Row>
 
-        <Card>
-          <SectionHeading description="Use a password you do not use anywhere else.">Sign-in</SectionHeading>
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-small text-ink-muted">
+        <Row title="Password" description="Use a password you do not use anywhere else.">
+          <div className="flex max-w-xl flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-caption text-ink-muted">
               Member since {user.created_at ? formatDistanceToNow(new Date(user.created_at), { addSuffix: true }) : '—'}
             </p>
             <Button
-              variant="secondary"
+              variant="outline"
               leading={<KeyRound className="h-4 w-4" />}
               onClick={() => setChangingPassword(true)}
               disabled={!user.is_verified}
@@ -135,29 +129,13 @@ export default function ProfilePage() {
               Change password
             </Button>
           </div>
-        </Card>
+        </Row>
 
-        <Card>
-          <SectionHeading description="Saved on this device.">Appearance</SectionHeading>
-          <div role="radiogroup" aria-label="Theme" className="grid gap-2 sm:grid-cols-3">
-            {THEMES.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                role="radio"
-                aria-checked={preference === t.id}
-                onClick={() => setPreference(t.id)}
-                className={cn(
-                  'flex items-center gap-2 rounded-sm border px-4 py-3 text-small font-semibold transition-colors',
-                  preference === t.id ? 'border-ink bg-canvas-soft text-ink' : 'border-hairline text-ink-muted hover:border-field-border hover:text-ink'
-                )}
-              >
-                {t.icon}
-                {t.label}
-              </button>
-            ))}
-          </div>
-        </Card>
+        {darkAvailable && (
+          <Row title="Appearance" description="Saved on this device.">
+            <Segmented label="Appearance" value={preference} onChange={setPreference} items={MODES} />
+          </Row>
+        )}
       </div>
 
       {changingPassword && <ChangePasswordModal onClose={() => setChangingPassword(false)} />}

@@ -141,7 +141,7 @@ export interface AuditEvent {
 
 /* ── Branding ────────────────────────────────────────────────────────────── */
 
-export type BrandAssetKind = 'light' | 'dark' | 'favicon';
+export type BrandAssetKind = 'light' | 'dark' | 'favicon' | 'sign_in';
 
 /** The parts of the organization customization record the app uses. */
 export interface OrganizationBranding {
@@ -152,7 +152,14 @@ export interface OrganizationBranding {
     logo_dark_url: string | null;
     favicon_url: string | null;
   };
-  advanced?: { custom_settings?: Record<string, unknown> & { brand?: { mark_color?: string | null; action_color?: string | null } } };
+  advanced?: {
+    custom_settings?: Record<string, unknown> & {
+      /** Organization theme, version 2 (see src/theme/tokens.ts ThemeDoc). */
+      theme?: unknown;
+      /** Phase 4 colour slots, read only for migration. */
+      brand?: { mark_color?: string | null; action_color?: string | null };
+    };
+  };
 }
 
 /* ── AI model settings (per organization) ───────────────────────────────── */
@@ -936,6 +943,17 @@ class APIService {
       params: { logo_type: kind },
     });
     return response.data.customization;
+  }
+
+  /** Store a sign-in page image; returns its URL for the theme to reference. */
+  async uploadSignInImage(file: File): Promise<string> {
+    const formData = new FormData();
+    formData.append('file', file);
+    const response = await client.post<{ url: string }>('/admin/customization/logo', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      params: { logo_type: 'sign_in' },
+    });
+    return response.data.url;
   }
 
   async deleteBrandAsset(kind: BrandAssetKind): Promise<void> {

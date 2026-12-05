@@ -48,7 +48,7 @@ export default function EditUserModal({ member, onClose, onSaved }: { member: Ad
       description={member.email}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
           <Button type="submit" form="edit-user" loading={saving} disabled={!dirty}>Save</Button>
         </>
       }
@@ -65,16 +65,16 @@ export default function EditUserModal({ member, onClose, onSaved }: { member: Ad
                 {roles.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
               </Select>
             </Field>
-            <label className="flex items-start gap-3 text-small text-ink">
-              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[rgb(var(--primary))]" checked={verified} onChange={(e) => setVerified(e.target.checked)} />
+            <label className="flex items-start gap-3 text-caption text-ink">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[rgb(var(--c-primary))]" checked={verified} onChange={(e) => setVerified(e.target.checked)} />
               <span>
-                <span className="font-semibold">Email verified</span>
+                <span className="font-medium">Email verified</span>
                 <span className="block text-ink-muted">Mark verified only if you know the address belongs to this person.</span>
               </span>
             </label>
           </>
         ) : (
-          <p className="text-small text-ink-muted">
+          <p className="text-caption text-ink-muted">
             {member.id === user?.id
               ? 'You cannot change your own role or verification.'
               : `Only the platform operator can change a ${ROLE_LABEL[member.role]?.toLowerCase() ?? member.role}.`}

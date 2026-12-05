@@ -203,6 +203,19 @@ _BRAND_SLOTS = {'action_color': 4.5, 'mark_color': 3.0}
 
 
 def validate_brand_settings(custom_settings: Optional[dict]) -> None:
+    """Validate (and normalise in place) the brand and theme sections."""
+    theme = (custom_settings or {}).get('theme')
+    if theme is not None:
+        from app.services.branding.theme import validate_theme
+
+        if not isinstance(theme, dict):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "custom_settings.theme must be an object")
+        try:
+            custom_settings['theme'] = validate_theme(theme)
+        except ValueError as exc:
+            # Pydantic lists every failure; keep the readable part only.
+            messages = [e.get("msg", str(e)).removeprefix("Value error, ") for e in getattr(exc, "errors", lambda: [])()]
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "; ".join(messages) or str(exc))
     brand = (custom_settings or {}).get('brand')
     if brand is None:
         return
@@ -576,12 +589,12 @@ async def upload_logo(
             detail="Admin must belong to an organization"
         )
     
-    if logo_type not in ['light', 'dark', 'favicon']:
+    if logo_type not in ['light', 'dark', 'favicon', 'sign_in']:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid logo_type. Must be 'light', 'dark', or 'favicon'"
+            detail="Invalid logo_type. Must be 'light', 'dark', 'favicon' or 'sign_in'"
         )
-    
+
     # Get organization name for file naming
     org_result = await db.execute(
         select(Organization).where(Organization.id == admin.organization_id)
@@ -598,6 +611,8 @@ async def upload_logo(
         customization.logo_dark_url = file_url
     elif logo_type == "favicon":
         customization.favicon_url = file_url
+    # "sign_in": the image is referenced from the theme (custom_settings.theme
+    # .sign_in.image_url), which the editor saves; only the file is stored here.
 
     customization.updated_at = datetime.now(timezone.utc)
     audit.record(db, Action.BRANDING_UPDATED, actor=admin, target_type="organization",

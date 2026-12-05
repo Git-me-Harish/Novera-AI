@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -7,7 +7,7 @@ import {
   ChevronsRight,
   FileText,
   History,
-  LayoutDashboard,
+  LayoutGrid,
   LogOut,
   Menu as MenuIcon,
   MessageSquare,
@@ -17,58 +17,52 @@ import {
   Pin,
   Plus,
   ScrollText,
+  Search,
   Sun,
-  User as UserIcon,
+  User,
   Users,
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { useAppearance, type ModePreference } from '../contexts/AppearanceContext';
 import { useConversation } from '../contexts/ConversationContext';
-import { useTheme, type ThemePreference } from '../contexts/ThemeContext';
 import { Wordmark } from './brand/Wordmark';
 import CommandPalette from './common/CommandPalette';
 import { useCommandPalette } from '../hooks/useCommandPalette';
-import { Button, IconButton, Menu, cn } from '../ui';
+import { Avatar, IconButton, Menu, MonoLabel, cn, type MenuItem } from '../ui';
 
 interface NavEntry {
   to: string;
   label: string;
-  icon: typeof MessageSquare;
+  icon: ReactNode;
   end?: boolean;
 }
 
 const WORKSPACE_NAV: NavEntry[] = [
-  { to: '/chat', label: 'Chat', icon: MessageSquare },
-  { to: '/conversations', label: 'Conversations', icon: History },
-  { to: '/documents', label: 'Documents', icon: FileText },
+  { to: '/chat', label: 'Chat', icon: <MessageSquare className="h-[18px] w-[18px]" /> },
+  { to: '/conversations', label: 'Conversations', icon: <History className="h-[18px] w-[18px]" /> },
+  { to: '/documents', label: 'Documents', icon: <FileText className="h-[18px] w-[18px]" /> },
 ];
 
 const ADMIN_NAV: NavEntry[] = [
-  { to: '/admin', label: 'Overview', icon: LayoutDashboard, end: true },
-  { to: '/admin/members', label: 'Members', icon: Users },
-  { to: '/admin/usage', label: 'Usage & limits', icon: Activity },
-  { to: '/admin/audit', label: 'Audit log', icon: ScrollText },
-  { to: '/admin/ai', label: 'AI models', icon: Bot },
-  { to: '/admin/branding', label: 'Branding', icon: Palette },
-];
-
-const THEME_OPTIONS: { value: ThemePreference; label: string; icon: typeof Sun }[] = [
-  { value: 'system', label: 'Match system', icon: Monitor },
-  { value: 'light', label: 'Light', icon: Sun },
-  { value: 'dark', label: 'Dark', icon: Moon },
+  { to: '/admin', label: 'Overview', icon: <LayoutGrid className="h-[18px] w-[18px]" />, end: true },
+  { to: '/admin/members', label: 'Members', icon: <Users className="h-[18px] w-[18px]" /> },
+  { to: '/admin/usage', label: 'Usage & limits', icon: <Activity className="h-[18px] w-[18px]" /> },
+  { to: '/admin/audit', label: 'Audit log', icon: <ScrollText className="h-[18px] w-[18px]" /> },
+  { to: '/admin/ai', label: 'AI models', icon: <Bot className="h-[18px] w-[18px]" /> },
+  { to: '/admin/customization', label: 'Customization', icon: <Palette className="h-[18px] w-[18px]" /> },
 ];
 
 const COLLAPSE_KEY = 'novera:sidebar-collapsed';
 
 /**
- * App shell. Desktop: a collapsible sidebar (workspace navigation, pinned
- * and recent conversations, admin section, account menu). Below the laptop
- * breakpoint it becomes a drawer behind a 56px top bar.
+ * App shell. Laptop and up: a white sidebar on a hairline rule (collapsible
+ * to icons). Below that: a slim top bar and a slide-in navigation drawer.
  */
 export default function Layout({ children }: { children: ReactNode }) {
+  const palette = useCommandPalette();
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const palette = useCommandPalette();
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return localStorage.getItem(COLLAPSE_KEY) === '1';
@@ -77,83 +71,82 @@ export default function Layout({ children }: { children: ReactNode }) {
     }
   });
 
+  // Close the mobile drawer whenever the route changes.
   useEffect(() => setDrawerOpen(false), [location.pathname]);
 
   useEffect(() => {
     if (!drawerOpen) return;
     const onKey = (event: KeyboardEvent) => event.key === 'Escape' && setDrawerOpen(false);
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = previous;
+    };
   }, [drawerOpen]);
 
-  const toggleCollapsed = () => {
+  const toggleCollapsed = useCallback(() => {
     setCollapsed((value) => {
       try {
         localStorage.setItem(COLLAPSE_KEY, value ? '0' : '1');
       } catch {
-        /* preference not persisted */
+        /* not persisted */
       }
       return !value;
     });
-  };
+  }, []);
 
   return (
-    <div className="flex h-[100dvh] bg-canvas-warm text-ink">
-      <a
-        href="#main"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[60] focus:rounded-xs focus:bg-primary focus:px-4 focus:py-2 focus:text-on-primary"
-      >
+    <div className="flex h-dvh overflow-hidden bg-canvas">
+      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[80] focus:rounded-pill focus:bg-primary focus:px-4 focus:py-2 focus:text-primary-on">
         Skip to content
       </a>
 
-      {/* Desktop sidebar */}
       <aside
+        aria-label="Main navigation"
         className={cn(
-          'hidden shrink-0 border-r border-hairline bg-canvas transition-[width] duration-200 lg:flex lg:flex-col',
-          collapsed ? 'w-16' : 'w-[272px]'
+          'hidden shrink-0 border-r border-border bg-canvas transition-[width] duration-200 ease-out lg:flex lg:flex-col',
+          collapsed ? 'w-[76px]' : 'w-[288px]',
         )}
-        aria-label="Primary"
       >
-        <Sidebar collapsed={collapsed} onToggleCollapsed={toggleCollapsed} />
+        <Sidebar collapsed={collapsed} onToggleCollapsed={toggleCollapsed} onSearch={palette.open} />
       </aside>
 
-      {/* Mobile drawer */}
       {drawerOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden">
-          <div className="absolute inset-0 bg-ink-deep/50 animate-fade-in" onClick={() => setDrawerOpen(false)} aria-hidden />
-          <aside
-            className="relative flex h-full w-[min(86vw,300px)] flex-col border-r border-hairline bg-canvas animate-rise-in"
-            aria-label="Primary"
-            role="dialog"
-            aria-modal="true"
-          >
-            <Sidebar collapsed={false} onClose={() => setDrawerOpen(false)} />
+        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Navigation">
+          <div className="absolute inset-0 bg-ink/40 animate-fade-in" onClick={() => setDrawerOpen(false)} aria-hidden />
+          <aside className="relative flex h-full w-[min(88vw,320px)] flex-col border-r border-border bg-canvas animate-drawer-in">
+            <Sidebar collapsed={false} onClose={() => setDrawerOpen(false)} onSearch={() => { setDrawerOpen(false); palette.open(); }} />
           </aside>
         </div>
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <MobileTopBar onOpen={() => setDrawerOpen(true)} />
-        <main id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto focus:outline-none">
+        <TopBar onOpenMenu={() => setDrawerOpen(true)} onSearch={palette.open} />
+        <main id="main" tabIndex={0} aria-label="Content" className="min-h-0 flex-1 overflow-y-auto focus:outline-none">
           {children}
         </main>
       </div>
-      {/* Signed-in only: on public pages it would call authenticated APIs. */}
+
       <CommandPalette isOpen={palette.isOpen} onClose={palette.close} />
     </div>
   );
 }
 
-function MobileTopBar({ onOpen }: { onOpen: () => void }) {
+function TopBar({ onOpenMenu, onSearch }: { onOpenMenu: () => void; onSearch: () => void }) {
   const navigate = useNavigate();
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between border-b border-hairline bg-canvas px-2 lg:hidden">
-      <IconButton label="Open navigation" onClick={onOpen}>
+    <header className="flex h-14 shrink-0 items-center gap-1 border-b border-border bg-canvas px-2 lg:hidden">
+      <IconButton label="Open navigation" onClick={onOpenMenu}>
         <MenuIcon className="h-5 w-5" />
       </IconButton>
-      <Link to="/chat" className="px-2" aria-label="Home">
-        <Wordmark />
+      <Link to="/chat" className="ml-1 flex min-w-0 flex-1 items-center hover:no-underline">
+        <Wordmark size="sm" />
       </Link>
+      <IconButton label="Search" onClick={onSearch}>
+        <Search className="h-5 w-5" />
+      </IconButton>
       <IconButton label="New chat" onClick={() => navigate('/chat')}>
         <Plus className="h-5 w-5" />
       </IconButton>
@@ -161,33 +154,28 @@ function MobileTopBar({ onOpen }: { onOpen: () => void }) {
   );
 }
 
-function Sidebar({
-  collapsed,
-  onToggleCollapsed,
-  onClose,
-}: {
+function Sidebar({ collapsed, onToggleCollapsed, onClose, onSearch }: {
   collapsed: boolean;
   onToggleCollapsed?: () => void;
   onClose?: () => void;
+  onSearch: () => void;
 }) {
-  const navigate = useNavigate();
   const { isAdmin } = useAuth();
+  const navigate = useNavigate();
   const { recent, currentConversationId } = useConversation();
   const pinned = recent.filter((c) => c.is_pinned);
-  const latest = recent.filter((c) => !c.is_pinned).slice(0, 15);
+  const latest = recent.filter((c) => !c.is_pinned).slice(0, 12);
 
   return (
     <>
-      <div className={cn('flex h-16 shrink-0 items-center border-b border-hairline', collapsed ? 'justify-center' : 'justify-between px-4')}>
+      <div className={cn('flex h-16 shrink-0 items-center', collapsed ? 'justify-center' : 'justify-between pl-5 pr-3')}>
         {!collapsed && (
-          <Link to="/chat" aria-label="Home">
+          <Link to="/chat" className="flex min-w-0 items-center hover:no-underline">
             <Wordmark />
           </Link>
         )}
         {onClose ? (
-          <IconButton label="Close navigation" onClick={onClose}>
-            <X className="h-5 w-5" />
-          </IconButton>
+          <IconButton label="Close navigation" onClick={onClose}><X className="h-5 w-5" /></IconButton>
         ) : (
           <IconButton label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={onToggleCollapsed}>
             {collapsed ? <ChevronsRight className="h-5 w-5" /> : <ChevronsLeft className="h-5 w-5" />}
@@ -195,167 +183,163 @@ function Sidebar({
         )}
       </div>
 
-      <div className={cn('shrink-0', collapsed ? 'px-2 py-3' : 'px-3 py-3')}>
+      <div className={cn('flex shrink-0 flex-col gap-2', collapsed ? 'items-center px-3 pb-3' : 'px-4 pb-4')}>
         {collapsed ? (
-          <IconButton label="New chat" variant="tertiary" onClick={() => navigate('/chat')} className="w-full">
-            <Plus className="h-5 w-5" />
-          </IconButton>
+          <>
+            <IconButton label="New chat" tone="primary" onClick={() => navigate('/chat')}><Plus className="h-5 w-5" /></IconButton>
+            <IconButton label="Search (Ctrl K)" onClick={onSearch}><Search className="h-5 w-5" /></IconButton>
+          </>
         ) : (
-          <Button block leading={<Plus className="h-4 w-4" />} onClick={() => navigate('/chat')}>
-            New chat
-          </Button>
+          <>
+            <button
+              type="button"
+              onClick={() => navigate('/chat')}
+              className="flex h-11 w-full items-center justify-center gap-2 rounded-pill bg-primary text-button font-medium text-primary-on transition-colors hover:bg-primary/90"
+            >
+              <Plus className="h-4 w-4" aria-hidden /> New chat
+            </button>
+            <button
+              type="button"
+              onClick={onSearch}
+              className="flex h-10 w-full items-center gap-2.5 rounded-xs border border-border px-3 text-caption text-ink-muted transition-colors hover:border-control hover:text-ink"
+            >
+              <Search className="h-4 w-4" aria-hidden />
+              <span className="flex-1 text-left">Search</span>
+              <kbd className="rounded-xs border border-border px-1.5 font-mono text-micro">Ctrl K</kbd>
+            </button>
+          </>
         )}
       </div>
 
-      <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-3" aria-label="Workspace">
-        <NavList entries={WORKSPACE_NAV} collapsed={collapsed} />
+      <nav className={cn('min-h-0 flex-1 overflow-y-auto pb-4', collapsed ? 'px-3' : 'px-3')} aria-label="Sections">
+        <NavGroup label="Workspace" collapsed={collapsed}>
+          {WORKSPACE_NAV.map((entry) => <NavItem key={entry.to} entry={entry} collapsed={collapsed} />)}
+        </NavGroup>
 
         {!collapsed && pinned.length > 0 && (
-          <ConversationGroup title="Pinned" items={pinned} currentId={currentConversationId} pinned />
+          <NavGroup label="Pinned" collapsed={false}>
+            {pinned.map((c) => (
+              <ConversationLink key={c.id} id={c.id} title={c.title} active={c.id === currentConversationId} pinned />
+            ))}
+          </NavGroup>
         )}
         {!collapsed && latest.length > 0 && (
-          <ConversationGroup title="Recent" items={latest} currentId={currentConversationId} />
+          <NavGroup label="Recent" collapsed={false}>
+            {latest.map((c) => (
+              <ConversationLink key={c.id} id={c.id} title={c.title} active={c.id === currentConversationId} />
+            ))}
+          </NavGroup>
         )}
 
         {isAdmin && (
-          <div className="mt-5">
-            {!collapsed && <p className="px-3 pb-1.5 text-caption font-semibold text-ink-muted">Administration</p>}
-            {collapsed && <div className="mx-3 mb-2 border-t border-hairline" aria-hidden />}
-            <NavList entries={ADMIN_NAV} collapsed={collapsed} />
-          </div>
+          <NavGroup label="Administration" collapsed={collapsed}>
+            {ADMIN_NAV.map((entry) => <NavItem key={entry.to} entry={entry} collapsed={collapsed} />)}
+          </NavGroup>
         )}
       </nav>
 
-      <AccountMenu collapsed={collapsed} />
+      <div className={cn('shrink-0 border-t border-border', collapsed ? 'p-3' : 'p-3')}>
+        <AccountMenu collapsed={collapsed} />
+      </div>
     </>
   );
 }
 
-function NavList({ entries, collapsed }: { entries: NavEntry[]; collapsed: boolean }) {
+function NavGroup({ label, collapsed, children }: { label: string; collapsed: boolean; children: ReactNode }) {
   return (
-    <ul className="space-y-0.5">
-      {entries.map(({ to, label, icon: Icon, end }) => (
-        <li key={to}>
-          <NavLink
-            to={to}
-            end={end}
-            title={collapsed ? label : undefined}
-            aria-label={collapsed ? label : undefined}
-            className={({ isActive }) =>
-              cn(
-                'relative flex items-center gap-3 rounded-md px-3 py-2 text-label transition-colors',
-                collapsed && 'justify-center px-0',
-                isActive ? 'bg-canvas-tint font-semibold text-ink' : 'text-ink-muted hover:bg-canvas-soft hover:text-ink'
-              )
-            }
-          >
-            {({ isActive }) => (
-              <>
-                {/* Design.md app-shell row: the active indicator is the action charcoal. */}
-                {isActive && <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-full bg-primary" aria-hidden />}
-                <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden />
-                {!collapsed && <span className="truncate">{label}</span>}
-              </>
-            )}
-          </NavLink>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function ConversationGroup({
-  title,
-  items,
-  currentId,
-  pinned,
-}: {
-  title: string;
-  items: { id: string; title: string }[];
-  currentId: string | null;
-  pinned?: boolean;
-}) {
-  return (
-    <div className="mt-5">
-      <p className="px-3 pb-1.5 text-caption font-semibold text-ink-muted">{title}</p>
-      <ul className="space-y-0.5">
-        {items.map((conv) => (
-          <li key={conv.id}>
-            <Link
-              to={`/chat/${conv.id}`}
-              aria-current={conv.id === currentId ? 'page' : undefined}
-              className={cn(
-                'flex items-center gap-2 rounded-md px-3 py-1.5 text-small transition-colors',
-                conv.id === currentId ? 'bg-canvas-tint text-ink' : 'text-ink-muted hover:bg-canvas-soft hover:text-ink'
-              )}
-            >
-              {pinned && <Pin className="h-3.5 w-3.5 shrink-0" aria-hidden />}
-              <span className="truncate">{conv.title}</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-      {!pinned && (
-        <Link to="/conversations" className="mt-1 block px-3 py-1.5 text-caption text-link hover:underline">
-          View all conversations
-        </Link>
-      )}
+    <div className="mt-5 first:mt-1">
+      {collapsed ? <div className="mx-auto mb-2 h-px w-6 bg-border" aria-hidden /> : <MonoLabel className="mb-1.5 px-2">{label}</MonoLabel>}
+      <ul className="flex flex-col gap-0.5">{children}</ul>
     </div>
   );
 }
+
+function NavItem({ entry, collapsed }: { entry: NavEntry; collapsed: boolean }) {
+  return (
+    <li>
+      <NavLink
+        to={entry.to}
+        end={entry.end}
+        title={collapsed ? entry.label : undefined}
+        aria-label={collapsed ? entry.label : undefined}
+        className={({ isActive }) =>
+          cn(
+            'flex min-h-10 items-center gap-3 rounded-sm text-caption text-ink transition-colors hover:bg-surface hover:no-underline',
+            collapsed ? 'justify-center px-0' : 'px-2.5',
+            isActive && 'bg-surface font-medium',
+          )
+        }
+      >
+        <span className="inline-flex shrink-0" aria-hidden>{entry.icon}</span>
+        {!collapsed && <span className="truncate">{entry.label}</span>}
+      </NavLink>
+    </li>
+  );
+}
+
+function ConversationLink({ id, title, active, pinned }: { id: string; title: string; active: boolean; pinned?: boolean }) {
+  return (
+    <li>
+      <Link
+        to={`/chat/${id}`}
+        aria-current={active ? 'page' : undefined}
+        className={cn(
+          'flex min-h-9 items-center gap-2 rounded-sm px-2.5 text-caption text-ink transition-colors hover:bg-surface hover:no-underline',
+          active ? 'bg-surface font-medium' : 'text-ink/85',
+        )}
+      >
+        {pinned && <Pin className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden />}
+        <span className="truncate">{title}</span>
+      </Link>
+    </li>
+  );
+}
+
+const MODES: { id: ModePreference; label: string; icon: ReactNode }[] = [
+  { id: 'light', label: 'Light', icon: <Sun className="h-4 w-4" /> },
+  { id: 'dark', label: 'Dark', icon: <Moon className="h-4 w-4" /> },
+  { id: 'system', label: 'Match system', icon: <Monitor className="h-4 w-4" /> },
+];
 
 function AccountMenu({ collapsed }: { collapsed: boolean }) {
   const { user, logout } = useAuth();
-  const { preference, setPreference } = useTheme();
+  const { darkAvailable, preference, setPreference } = useAppearance();
   const navigate = useNavigate();
-  const name = user?.full_name || user?.username || user?.email || 'Account';
-  const initials = name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase();
+  if (!user) return null;
+  const name = user.full_name || user.username;
+
+  const items: MenuItem[] = [
+    { label: 'Profile & security', icon: <User className="h-4 w-4" />, onSelect: () => navigate('/profile') },
+    ...(darkAvailable
+      ? MODES.map((m, i) => ({ label: m.label, icon: m.icon, checked: preference === m.id, onSelect: () => setPreference(m.id), separated: i === 0 }))
+      : []),
+    { label: 'Sign out', icon: <LogOut className="h-4 w-4" />, onSelect: () => { void logout(); navigate('/login'); }, separated: true },
+  ];
 
   return (
-    <div className={cn('shrink-0 border-t border-hairline', collapsed ? 'p-2' : 'p-3')}>
-      <Menu
-        label="Account"
-        align="start"
-        items={[
-          { label: 'Profile & security', icon: <UserIcon className="h-4 w-4" />, onSelect: () => navigate('/profile') },
-          ...THEME_OPTIONS.map(({ value, label, icon: Icon }) => ({
-            label,
-            checked: preference === value,
-            icon: <Icon className="h-4 w-4" />,
-            onSelect: () => setPreference(value),
-          })),
-          {
-            label: 'Sign out',
-            icon: <LogOut className="h-4 w-4" />,
-            danger: true,
-            onSelect: async () => {
-              await logout();
-              navigate('/login');
-            },
-          },
-        ]}
-        trigger={(props) => (
-          <button
-            {...props}
-            type="button"
-            className={cn(
-              'flex w-full items-center gap-3 rounded-md text-left transition-colors hover:bg-canvas-soft',
-              collapsed ? 'justify-center p-1.5' : 'px-2 py-2'
-            )}
-            aria-label={collapsed ? `Account: ${name}` : undefined}
-          >
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink text-caption font-semibold text-canvas" aria-hidden>
-              {initials}
+    <Menu
+      label="Account"
+      align="start"
+      items={items}
+      trigger={(props) => (
+        <button
+          {...props}
+          type="button"
+          className={cn(
+            'flex w-full items-center gap-3 rounded-sm text-left transition-colors hover:bg-surface',
+            collapsed ? 'justify-center p-1' : 'p-2',
+          )}
+          aria-label={`Account: ${name}`}
+        >
+          <Avatar name={name} size="sm" />
+          {!collapsed && (
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-caption font-medium text-ink">{name}</span>
+              <span className="block truncate text-micro text-ink-muted">{user.email}</span>
             </span>
-            {!collapsed && (
-              <span className="min-w-0">
-                <span className="block truncate text-label font-semibold text-ink">{name}</span>
-                <span className="block truncate text-caption text-ink-muted">{user?.email}</span>
-              </span>
-            )}
-          </button>
-        )}
-      />
-    </div>
+          )}
+        </button>
+      )}
+    />
   );
 }

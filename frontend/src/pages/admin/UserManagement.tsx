@@ -19,7 +19,7 @@ function Avatar({ member }: { member: AdminUser }) {
   const name = member.full_name || member.username;
   const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join('');
   return (
-    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-canvas-tint text-caption font-heavy text-ink" aria-hidden>
+    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-strong text-caption font-medium text-ink" aria-hidden>
       {initials || '?'}
     </span>
   );
@@ -137,14 +137,14 @@ export default function UserManagement() {
   const filtered = Boolean(search || role || status);
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 py-8 lg:px-8 lg:py-section">
+    <div className="mx-auto w-full max-w-content px-4 py-8 sm:px-6 lg:px-10 lg:py-12">
       <PageHeader
         eyebrow="Administration"
         title="Members"
         description="Who can use your organization’s knowledge, and what they can change."
         actions={
           <>
-            <Button variant="secondary" onClick={() => setCreating(true)}>Add directly</Button>
+            <Button variant="outline" onClick={() => setCreating(true)}>Add directly</Button>
             <Button leading={<UserPlus className="h-4 w-4" />} onClick={() => setView('invitations')}>Invite</Button>
           </>
         }
@@ -191,7 +191,7 @@ export default function UserManagement() {
             {loading ? (
               <div className="space-y-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-16" />)}</div>
             ) : error ? (
-              <Notice tone="error" action={<Button size="sm" variant="secondary" onClick={load}>Try again</Button>}>{error}</Notice>
+              <Notice tone="error" action={<Button size="sm" variant="outline" onClick={load}>Try again</Button>}>{error}</Notice>
             ) : members.length === 0 ? (
               <EmptyState icon={<Users className="h-8 w-8" />} title={filtered ? 'No matching members' : 'No members yet'}
                 action={!filtered ? <Button onClick={() => setView('invitations')}>Invite someone</Button> : undefined}>
@@ -199,12 +199,12 @@ export default function UserManagement() {
               </EmptyState>
             ) : (
               <>
-                <ul className="divide-y divide-hairline rounded-md border border-hairline bg-canvas">
+                <ul className="divide-y divide-border rounded-md border border-border bg-canvas">
                   {members.map((m) => (
                     <li key={m.id} className="flex items-center gap-3 px-4 py-3">
                       <Avatar member={m} />
                       <div className="min-w-0 flex-1">
-                        <p className="truncate font-semibold text-ink">
+                        <p className="truncate font-medium text-ink">
                           {m.full_name || m.username}
                           {m.id === user?.id && <span className="font-normal text-ink-muted"> (you)</span>}
                         </p>
@@ -231,7 +231,7 @@ export default function UserManagement() {
                 </ul>
                 <div className="mt-4 flex items-center justify-between">
                   <p className="text-caption text-ink-muted">{members.length} of {total}</p>
-                  {members.length < total && <Button variant="secondary" loading={loadingMore} onClick={more}>Load more</Button>}
+                  {members.length < total && <Button variant="outline" loading={loadingMore} onClick={more}>Load more</Button>}
                 </div>
               </>
             )}
