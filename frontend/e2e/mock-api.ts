@@ -1,0 +1,190 @@
+/**
+ * In-browser API for end-to-end tests: every /api/v1 request is answered from
+ * fixtures held in per-test state, so flows (save a theme, rename a chat,
+ * send a question) behave like the real server. Requests the mock does not
+ * know are recorded in ``unhandled`` so a test can fail on them.
+ */
+import type { Page, Route } from '@playwright/test';
+import {
+  AI_PROVIDERS, AI_SETTINGS, ANSWER, AUDIT, CHUNKS, CONVERSATIONS, DOCUMENTS, INVITATIONS, MEMBERS, MESSAGES,
+  SOURCES, USAGE, USERS, customization,
+} from './fixtures';
+
+export interface MockOptions {
+  role?: 'admin' | 'member';
+  signedOut?: boolean;
+  theme?: unknown;
+  registrationMode?: 'invite_only' | 'self_serve' | 'disabled';
+  /** Delay for POST /chat, to observe the working state. */
+  chatDelayMs?: number;
+  empty?: boolean;
+}
+
+export interface MockState {
+  unhandled: string[];
+  savedThemes: unknown[];
+  customization: ReturnType<typeof customization>;
+  conversations: typeof CONVERSATIONS;
+  documents: typeof DOCUMENTS;
+}
+
+// A JWT-shaped token with a far-future expiry (the app reads only ``exp``).
+const b64 = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+export const FAKE_TOKEN = `${b64({ alg: 'none' })}.${b64({ sub: 'test', exp: 4102444800 })}.sig`;
+
+const json = (route: Route, body: unknown, status = 200) =>
+  route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+
+export async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState> {
+  const user = options.role === 'member' ? USERS.member : USERS.admin;
+  const state: MockState = {
+    unhandled: [],
+    savedThemes: [],
+    customization: customization(options.theme),
+    conversations: options.empty ? [] : structuredClone(CONVERSATIONS),
+    documents: options.empty ? [] : structuredClone(DOCUMENTS),
+  };
+
+  if (!options.signedOut) {
+    await page.addInitScript((token) => {
+      localStorage.setItem('access_token', token);
+      localStorage.setItem('refresh_token', token);
+    }, FAKE_TOKEN);
+  }
+
+  await page.route('**/api/v1/**', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname.replace(/^\/api\/v1/, '');
+    const method = request.method();
+    const key = `${method} ${path}`;
+    const body = () => {
+      try {
+        return request.postDataJSON();
+      } catch {
+        return {};
+      }
+    };
+
+    // ── auth ──
+    if (key === 'GET /auth/me') return options.signedOut ? json(route, { detail: 'Not authenticated' }, 401) : json(route, user);
+    if (key === 'GET /auth/registration-mode') return json(route, { mode: options.registrationMode ?? 'invite_only' });
+    if (key === 'POST /auth/login') {
+      const { email, password } = body();
+      if (password === 'wrong-password') return json(route, { detail: 'Incorrect email or password' }, 401);
+      return json(route, { access_token: FAKE_TOKEN, refresh_token: FAKE_TOKEN, user: { ...user, email } });
+    }
+    if (key === 'POST /auth/logout') return json(route, { message: 'ok' });
+    if (key === 'POST /auth/forgot-password') return json(route, { message: 'If the account exists, an email was sent.' });
+    if (key === 'PUT /auth/profile') return json(route, { ...user, ...body() });
+    if (key === 'POST /auth/change-password') return json(route, { message: 'Password changed successfully' });
+    if (key === 'POST /auth/verify-reset-token') return json(route, { valid: true, email: 'maya.rao@acme.example' });
+    if (key === 'POST /auth/reset-password') return json(route, { message: 'Password reset successfully' });
+    if (key === 'POST /auth/verify-email') return json(route, { message: 'Email verified successfully' });
+    if (key === 'POST /auth/register') return json(route, { access_token: FAKE_TOKEN, refresh_token: FAKE_TOKEN, user });
+    if (key === 'POST /auth/invitations/accept') return json(route, { access_token: FAKE_TOKEN, refresh_token: FAKE_TOKEN, user: USERS.member });
+    if (/^GET \/auth\/invitations\/[^/]+$/.test(key)) {
+      return json(route, { email: 'new.analyst@acme.example', role: 'user', organization: 'Acme Lending', expires_at: '2026-11-26T10:00:00.000Z' });
+    }
+
+    // ── appearance ──
+    if (key === 'GET /customization/current' || key === 'GET /admin/customization') return json(route, state.customization);
+    if (key === 'PUT /admin/customization') {
+      const update = body();
+      if (update.custom_settings?.theme) state.savedThemes.push(update.custom_settings.theme);
+      state.customization = {
+        branding: {
+          ...state.customization.branding,
+          ...(update.app_name !== undefined ? { app_name: update.app_name } : {}),
+          ...(update.app_tagline !== undefined ? { app_tagline: update.app_tagline } : {}),
+        },
+        advanced: { custom_settings: update.custom_settings ?? state.customization.advanced.custom_settings },
+      };
+      return json(route, state.customization);
+    }
+    if (key === 'POST /admin/customization/logo') {
+      const kind = url.searchParams.get('logo_type');
+      const fileUrl = `/uploads/branding/test_${kind}.png`;
+      if (kind === 'light') state.customization.branding.logo_url = fileUrl as never;
+      return json(route, { url: fileUrl, customization: state.customization });
+    }
+
+    // ── conversations ──
+    if (key === 'GET /chat/conversations') {
+      const view = url.searchParams.get('pinned') === 'true' ? 'pinned' : url.searchParams.get('archived') === 'true' ? 'archived'
+        : url.searchParams.get('deleted') === 'true' ? 'deleted' : 'all';
+      const q = (url.searchParams.get('q') ?? '').toLowerCase();
+      let items = state.conversations.filter((c) =>
+        view === 'pinned' ? c.is_pinned : view === 'archived' ? c.is_archived : view === 'deleted' ? !!c.deleted_at : !c.is_archived && !c.deleted_at);
+      if (q) items = items.filter((c) => c.title.toLowerCase().includes(q) || (c.preview ?? '').toLowerCase().includes(q));
+      return json(route, { items, next_cursor: null, retention_days: 30 });
+    }
+    if (key === 'GET /chat/conversations/stats') {
+      return json(route, { total: state.conversations.length, pinned: state.conversations.filter((c) => c.is_pinned).length, archived: 0, deleted: 0, messages: 12 });
+    }
+    let match = /^\/chat\/conversations\/([^/]+)$/.exec(path);
+    if (match && method === 'GET') {
+      const conv = state.conversations.find((c) => c.id === match![1]) ?? state.conversations[0];
+      return json(route, { ...conv, user_id: user.id, metadata: {}, context: {}, messages: MESSAGES, has_more_before: false });
+    }
+    if (match && method === 'PATCH') {
+      const conv = state.conversations.find((c) => c.id === match![1]);
+      if (conv) Object.assign(conv, body(), body().title ? { title_source: 'user' } : {});
+      return json(route, conv);
+    }
+    if (match && method === 'DELETE') {
+      state.conversations = state.conversations.filter((c) => c.id !== match![1]);
+      return json(route, { message: 'deleted' });
+    }
+    if (key === 'POST /chat') {
+      if (options.chatDelayMs) await new Promise((resolve) => setTimeout(resolve, options.chatDelayMs));
+      const { query, conversation_id } = body();
+      const id = conversation_id ?? 'conv-new';
+      if (!state.conversations.some((c) => c.id === id)) {
+        state.conversations.unshift({ ...CONVERSATIONS[0], id, title: query.slice(0, 60), is_pinned: false, message_count: 2 });
+      }
+      return json(route, {
+        answer: ANSWER, conversation_id: id, sources: SOURCES, citations: [], confidence: 'high', status: 'success',
+        suggestions: ['What happens if a member misses two meetings?', 'Who approves a group loan?'],
+        metadata: { chunks_used: 2, searched_documents: true },
+      });
+    }
+
+    // ── documents ──
+    if (key === 'GET /documents') return json(route, { total: state.documents.length, documents: state.documents });
+    match = /^\/documents\/([^/]+)\/(info|chunks|edit-stats|preview\/text)$/.exec(path);
+    if (match && method === 'GET') {
+      const doc = state.documents.find((d) => d.id === match![1]) ?? state.documents[0];
+      if (match[2] === 'info') {
+        return json(route, { ...doc, original_filename: doc.filename, file_size_mb: 2.4, has_tables: true, has_images: false, mime_type: 'application/pdf', preview_type: 'pdf', is_previewable: true });
+      }
+      if (match[2] === 'chunks') return json(route, CHUNKS);
+      if (match[2] === 'edit-stats') return json(route, { total_chunks: 8, edited_chunks: 1, unedited_chunks: 7, total_edits: 1, edit_percentage: 12.5 });
+      return json(route, { content: 'Preview text', is_truncated: false, total_size: 12, preview_size: 12 });
+    }
+    match = /^\/documents\/([^/]+)$/.exec(path);
+    if (match && method === 'DELETE') {
+      state.documents = state.documents.filter((d) => d.id !== match![1]);
+      return json(route, { message: 'deleted' });
+    }
+
+    // ── administration ──
+    if (key === 'GET /admin/users') return json(route, { total: MEMBERS.length, users: MEMBERS });
+    if (key === 'GET /admin/users/stats') return json(route, { total_users: 5, active_users: 4, admin_users: 2, regular_users: 3, verified_users: 4 });
+    if (key === 'GET /admin/stats/system') return json(route, { total_users: 5, total_documents: 5, total_chunks: 260, active_sessions: 3, storage_used_mb: 1228.8 });
+    if (key === 'GET /organization/usage') return json(route, USAGE);
+    if (key === 'GET /organization/invitations') return json(route, { items: INVITATIONS });
+    if (key === 'GET /organization/audit-log') return json(route, { items: AUDIT, next_cursor: null });
+    if (key === 'GET /ai/providers') return json(route, { providers: AI_PROVIDERS });
+    if (key === 'GET /organization/ai-settings') return json(route, AI_SETTINGS);
+
+    state.unhandled.push(key);
+    return json(route, { detail: `Not mocked: ${key}` }, 404);
+  });
+
+  // Branding images referenced by fixtures.
+  await page.route('**/uploads/branding/**', (route) =>
+    route.fulfill({ status: 200, contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="32"><rect width="120" height="32" rx="4" fill="#003c33"/></svg>' }));
+
+  return state;
+}
