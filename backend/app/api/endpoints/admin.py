@@ -560,6 +560,11 @@ def _admin_scope(user: User) -> UUID:
     return user.organization_id
 
 
+# Finish reasons of turns that declined to answer. "output_guardrail_rejected"
+# is the pre-grounding name, kept so older messages still count.
+_ABSTAINED = ("insufficient_context", "ungrounded", "output_guardrail_rejected", "blocked")
+
+
 @router.get("/admin/conversations/quality")
 async def get_conversation_quality_metrics(
     days: int = Query(30, ge=1, le=365),
@@ -594,11 +599,13 @@ async def get_conversation_quality_metrics(
                 func.jsonb_array_length(func.coalesce(meta["sources"], text_json_array())) == 0,
             )),
             func.count().filter(finish.in_(["provider_unavailable", "error"])),
-            func.count().filter(finish.in_(["insufficient_context", "output_guardrail_rejected", "blocked"])),
+            func.count().filter(finish.in_(_ABSTAINED)),
+            # Answers shown after unsupported statements were removed.
+            func.count().filter(meta["grounding"]["verdict"].astext == "repaired"),
             func.count(func.distinct(ConversationMessage.conversation_id)),
         ).where(scope)
     )).one()
-    total, low_conf, no_sources, errors, abstained, conversations = row
+    total, low_conf, no_sources, errors, abstained, corrected, conversations = row
 
     issues = (await db.execute(
         select(
@@ -612,8 +619,7 @@ async def get_conversation_quality_metrics(
         )
         .join(Conversation, Conversation.id == ConversationMessage.conversation_id)
         .where(scope, Conversation.deleted_at.is_(None), or_(
-            finish.in_(["provider_unavailable", "error", "insufficient_context",
-                        "output_guardrail_rejected", "blocked"]),
+            finish.in_(["provider_unavailable", "error", *_ABSTAINED]),
             meta["confidence"].astext == "low",
         ))
         .order_by(ConversationMessage.created_at.desc())
@@ -634,6 +640,8 @@ async def get_conversation_quality_metrics(
             "no_sources_rate": rate(no_sources),
             "abstained_responses": abstained,
             "abstention_rate": rate(abstained),
+            "corrected_responses": corrected,
+            "correction_rate": rate(corrected),
             "error_responses": errors,
             "error_rate": rate(errors),
         },

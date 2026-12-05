@@ -54,6 +54,45 @@ test.describe('chat', () => {
     expect(state.unhandled).toEqual([]);
   });
 
+  test('a verified answer says it was checked against its sources', async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/chat/conv-1');
+    const answer = page.getByRole('article', { name: 'Answer' });
+    await expect(answer.getByText('Checked against 2 sources')).toBeVisible();
+    await expect(answer.getByText(/statements? (was|were) removed/)).toHaveCount(0);
+  });
+
+  test('a corrected answer says what was removed', async ({ page }) => {
+    await mockApi(page, {
+      chatReply: {
+        confidence: 'medium',
+        grounding: { verdict: 'repaired', facts: 3, supported: 2, doubtful: 0, removed: 1, partial: false, sources_checked: 1 },
+      },
+    });
+    await page.goto('/chat');
+    await page.locator('#prompt').fill('What collateral do we need for a group loan?');
+    await page.locator('#prompt').press('Enter');
+    const answer = page.getByRole('article', { name: 'Answer' });
+    await expect(answer.getByText('One statement was removed because the sources do not support it.')).toBeVisible();
+    await expect(answer.getByText('Checked against 1 source')).toBeVisible();
+  });
+
+  test('a withdrawn answer is shown as not found, without a verification mark', async ({ page }) => {
+    await mockApi(page, {
+      chatReply: {
+        answer: "I don't have enough information in the available company documents to answer that.",
+        confidence: 'low',
+        grounding: { verdict: 'ungrounded', facts: 2, supported: 0, removed: 2 },
+      },
+    });
+    await page.goto('/chat');
+    await page.locator('#prompt').fill('What is the interest rate on emergency loans?');
+    await page.locator('#prompt').press('Enter');
+    const answer = page.getByRole('article', { name: 'Answer' });
+    await expect(answer.getByText('Not found in your documents')).toBeVisible();
+    await expect(answer.getByText(/Checked against/)).toHaveCount(0);
+  });
+
   test('starter prompts come from the organization’s documents', async ({ page }) => {
     await mockApi(page);
     await page.goto('/chat');

@@ -58,6 +58,9 @@ class ChatResponse(BaseModel):
     status: str
     suggestions: List[str] = []
     metadata: dict
+    # Claim-level verification of the answer against its sources
+    # (verdict, facts, supported, removed, partial, sources_checked).
+    grounding: Optional[dict] = None
 
 
 class ConversationMessage(BaseModel):
@@ -237,6 +240,7 @@ async def chat(
             status=result.get("status", "success"),
             suggestions=result.get("suggestions", []),
             metadata=result.get("metadata", {}),
+            grounding=result.get("grounding"),
         )
 
     except HTTPException:

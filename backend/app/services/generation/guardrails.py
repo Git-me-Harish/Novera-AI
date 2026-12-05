@@ -1,6 +1,6 @@
 """
-Guardrails service for input and output validation.
-Implements safety checks, hallucination detection, and content filtering.
+Guardrails service for input validation and output sanitising.
+Answer grounding (hallucination checks) lives in grounding.py.
 Enhanced with user-friendly greeting detection and smart topic validation.
 """
 from typing import Dict, Any, List, Optional, Tuple
@@ -21,7 +21,6 @@ class GuardrailsService:
     def __init__(self):
         self.input_enabled = settings.enable_input_guardrails
         self.output_enabled = settings.enable_output_guardrails
-        self.hallucination_threshold = settings.hallucination_threshold
         
         # Greeting patterns (allowed - friendly interaction)
         self.greeting_patterns = [
@@ -245,64 +244,6 @@ class GuardrailsService:
         # Only block if clearly off-topic
         return False, "unclear_topic"
     
-    def validate_output(
-        self,
-        query: str,
-        answer: str,
-        context: str,
-        sources: List[Dict[str, Any]]
-    ) -> Tuple[bool, Optional[str], Dict[str, Any]]:
-        """
-        Validate generated output for hallucinations and quality.
-        
-        Args:
-            query: Original query
-            answer: Generated answer
-            context: Context used for generation
-            sources: Source documents
-            
-        Returns:
-            Tuple of (is_valid, warning_message, validation_details)
-        """
-        if not self.output_enabled:
-            return True, None, {}
-        
-        logger.debug("Validating output...")
-        
-        validation_details = {}
-        
-        # 1. Check for hallucination
-        hallucination_score = self._detect_hallucination(answer, context)
-        validation_details['hallucination_score'] = hallucination_score
-        
-        if hallucination_score > self.hallucination_threshold:
-            logger.warning(f"❌ High hallucination score: {hallucination_score:.2f}")
-            return False, "Answer may contain unverified information", validation_details
-        
-        # 2. Check source attribution (only if sources provided)
-        if len(sources) > 0:
-            has_citations = self._check_citations(answer, sources)
-            validation_details['has_citations'] = has_citations
-            
-            if not has_citations:
-                logger.debug("ℹ️  Answer missing citations (non-blocking)")
-                validation_details['info'] = "Consider adding source citations"
-        
-        # 3. Check for speculation (non-blocking, just informational)
-        has_speculation = self._detect_speculation(answer)
-        validation_details['has_speculation'] = has_speculation
-        
-        if has_speculation:
-            logger.debug("ℹ️  Answer contains some uncertainty language")
-        
-        # 4. Check answer length (very lenient)
-        if len(answer.strip()) < 10:
-            logger.warning("⚠️  Answer too short")
-            return False, "Generated answer is too brief", validation_details
-        
-        logger.debug("✅ Output validation passed")
-        return True, None, validation_details
-    
     def _detect_jailbreak(self, query: str) -> Tuple[bool, Optional[str]]:
         """Detect jailbreak/prompt injection attempts."""
         query_lower = query.lower()
@@ -320,87 +261,6 @@ class GuardrailsService:
                 return True, pii_type
         
         return False, None
-    
-    def _detect_hallucination(self, answer: str, context: str) -> float:
-        """
-        Detect potential hallucinations by comparing answer to context.
-        
-        Returns:
-            Hallucination score (0-1, higher = more likely hallucinated)
-        """
-        # Extract numerical claims from answer, excluding citation markers.
-        # A citation such as [1] is provenance metadata, not a factual number.
-        answer_without_citations = re.sub(
-            r"\[(?:\d+(?:\s*,\s*\d+)*)\]", "", answer
-        )
-        numbers_in_answer = re.findall(
-            r"(?:[$₹€£]\s*)?[\d][\d,]*(?:\.\d+)?\s*%?",
-            answer_without_citations,
-        )
-        context_numbers = {
-            value.replace(",", "").replace(" ", "")
-            for value in re.findall(
-                r"(?:[$₹€£]\s*)?[\d][\d,]*(?:\.\d+)?\s*%?",
-                context,
-            )
-        }
-        
-        hallucination_indicators = 0
-        total_checks = 0
-        
-        # Check if numbers in answer exist in context
-        for number in numbers_in_answer:
-            total_checks += 1
-            normalized_number = number.replace(",", "").replace(" ", "")
-            if normalized_number not in context_numbers:
-                hallucination_indicators += 1
-        
-        # Check for hedging language (indicates model uncertainty)
-        hedging_phrases = [
-            'i think', 'i believe', 'probably', 'possibly',
-            'it seems', 'appears to be', 'might be', 'not sure'
-        ]
-        
-        answer_lower = answer.lower()
-        has_hedging = any(phrase in answer_lower for phrase in hedging_phrases)
-        
-        if has_hedging:
-            hallucination_indicators += 1
-            total_checks += 1
-        
-        # Calculate score
-        if total_checks == 0:
-            return 0.0
-        
-        score = hallucination_indicators / total_checks
-        
-        return min(score, 1.0)
-    
-    def _check_citations(self, answer: str, sources: List[Dict[str, Any]]) -> bool:
-        """Check if answer includes proper citations."""
-        cited_numbers = {
-            int(number)
-            for group in re.findall(r"\[((?:\d+)(?:\s*,\s*\d+)*)\]", answer)
-            for number in group.split(",")
-        }
-        return bool(cited_numbers) and all(1 <= n <= len(sources) for n in cited_numbers)
-    
-    def _detect_speculation(self, answer: str) -> bool:
-        """Detect speculative or uncertain language."""
-        speculation_indicators = [
-            'may', 'might', 'could', 'possibly', 'perhaps',
-            'it seems', 'appears to', 'likely', 'probably'
-        ]
-        
-        answer_lower = answer.lower()
-        
-        # Count speculation words
-        speculation_count = sum(
-            answer_lower.count(indicator) for indicator in speculation_indicators
-        )
-        
-        # Only flag if multiple instances (some uncertainty is normal)
-        return speculation_count >= 3
     
     def sanitize_output(self, text: str) -> str:
         """Sanitize output text by removing system prompts or internal markers."""

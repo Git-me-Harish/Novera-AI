@@ -94,6 +94,8 @@ class Judgment(BaseModel):
     abstained: bool = False
     rationale: str = ""
     error: str | None = None
+    # Tokens the judge call used, so every evaluation run reports its cost.
+    usage: dict[str, int] = Field(default_factory=dict)
 
     @property
     def faithfulness(self) -> float:
@@ -177,6 +179,8 @@ async def _call_judge(model_label: str, prompt: str) -> dict[str, Any]:
         provider, model,
         settings.llm_api_key if same else settings.credential_for(provider),
         settings.llm_base_url if same else None,
+        # Claim judging benefits from a little reasoning; "low" keeps it cheap.
+        extra=(("thinking_level", "low"), ("thinking_budget", 512)),
     ))
     result = await client.complete(
         [ChatMessage("user", prompt)], temperature=0.0, max_tokens=4000,
@@ -187,7 +191,12 @@ async def _call_judge(model_label: str, prompt: str) -> dict[str, Any]:
     text = result.text.strip()
     if text.startswith("```"):
         text = text.strip("`").removeprefix("json").strip()
-    return json.loads(text)
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("judge returned non-object JSON")
+    data.pop("usage", None)
+    data["usage"] = result.usage.as_dict()
+    return data
 
 
 async def judge_predictions(
@@ -262,6 +271,13 @@ async def _cli_async(args: argparse.Namespace) -> int:
             handle.write(judgment.model_dump_json() + "\n")
     errors = [j.id for j in judgments if j.error]
     print(f"Judged {len(judgments)} predictions with {model_name} ({JUDGE_VERSION}); errors={errors}")
+    from app.services.ai.pricing import estimate_cost
+
+    fresh = [j for j in judgments if j.usage and j.key not in cache]
+    total = {k: sum(int(j.usage.get(k, 0) or 0) for j in fresh) for k in ("prompt_tokens", "completion_tokens")}
+    cost = estimate_cost(model_name, total)
+    print(f"New judge calls: {len(fresh)} | tokens in/out: {total['prompt_tokens']}/{total['completion_tokens']} | "
+          + (f"est. ${cost:.4f}" if cost is not None else "cost unknown (configure LLM_PRICING)"))
     return 1 if errors else 0
 
 

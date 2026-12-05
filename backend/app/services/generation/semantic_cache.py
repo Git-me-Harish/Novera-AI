@@ -17,6 +17,10 @@ from app.models.response_cache import ResponseCacheEntry
 from app.services.embedding.embedding_service import embedding_service
 
 
+# v2: entries carry the grounding verdict and confidence of the stored answer.
+CACHE_VERSION = "semantic-v2-grounded"
+
+
 class SemanticCache:
     """A conservative answer cache that never crosses tenant/corpus boundaries."""
 
@@ -87,6 +91,8 @@ class SemanticCache:
                 # Model switches (per tenant) must not serve another model's answers.
                 ResponseCacheEntry.generation_model == generation_model,
                 ResponseCacheEntry.expires_at > now,
+                # Only answers that passed claim-level grounding are reused.
+                ResponseCacheEntry.entry_metadata["cache_version"].astext == CACHE_VERSION,
             )
             .order_by(distance)
             .limit(1)
@@ -114,6 +120,8 @@ class SemanticCache:
             "similarity": similarity,
             "cache_hit": True,
             "cache_entry_id": str(entry.id),
+            "confidence": (entry.entry_metadata or {}).get("confidence", "medium"),
+            "grounding": (entry.entry_metadata or {}).get("grounding"),
         }
 
     async def store(
@@ -129,6 +137,8 @@ class SemanticCache:
         answer: str,
         sources: list[dict[str, Any]],
         citations: list[dict[str, Any]],
+        confidence: str = "medium",
+        grounding: dict[str, Any] | None = None,
     ) -> None:
         if not settings.semantic_cache_enabled or not answer.strip() or not sources:
             return
@@ -146,7 +156,11 @@ class SemanticCache:
             answer=answer,
             sources=sources,
             citations=citations,
-            entry_metadata={"cache_version": "semantic-v1"},
+            entry_metadata={
+                "cache_version": CACHE_VERSION,
+                "confidence": confidence,
+                "grounding": grounding,
+            },
             created_at=now,
             expires_at=now + timedelta(seconds=settings.semantic_cache_ttl_seconds),
             hit_count=0,
