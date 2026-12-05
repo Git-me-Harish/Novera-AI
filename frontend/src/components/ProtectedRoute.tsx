@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Link, Navigate, useLocation } from 'react-router-dom';
+import { ShieldAlert } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { EmptyState, PageLoader } from '../ui';
-import { ShieldAlert } from 'lucide-react';
 
 export default function ProtectedRoute({ children, adminOnly = false }: { children: ReactNode; adminOnly?: boolean }) {
   const { isAuthenticated, isAdmin, loading } = useAuth();
@@ -12,9 +12,13 @@ export default function ProtectedRoute({ children, adminOnly = false }: { childr
   if (!isAuthenticated) return <Navigate to="/login" state={{ from: location }} replace />;
   if (adminOnly && !isAdmin) {
     return (
-      <div className="mx-auto max-w-xl px-4 py-section">
-        <EmptyState icon={<ShieldAlert className="h-8 w-8" />} title="Administrators only">
-          This page is available to your organization's administrators.
+      <div className="mx-auto w-full max-w-xl px-4 py-section">
+        <EmptyState
+          icon={<ShieldAlert className="h-6 w-6" />}
+          title="Administrators only"
+          action={<Link to="/chat" className="text-button text-ink underline">Back to chat</Link>}
+        >
+          This page is available to your organization&apos;s administrators.
         </EmptyState>
       </div>
     );

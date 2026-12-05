@@ -91,8 +91,9 @@ export default function DocumentsPage() {
   const filtered = query.trim() !== '' || status !== 'all' || type !== 'all';
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 py-8 lg:px-8 lg:py-section">
+    <div className="mx-auto w-full max-w-content px-4 py-8 sm:px-6 lg:px-10 lg:py-12">
       <PageHeader
+        eyebrow="Knowledge"
         title="Documents"
         description={
           isAdmin
@@ -145,7 +146,7 @@ export default function DocumentsPage() {
         {loading ? (
           <div className="space-y-2">{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-16" />)}</div>
         ) : loadError ? (
-          <Notice tone="error" action={<Button size="sm" variant="secondary" onClick={() => load()}>Try again</Button>}>{loadError}</Notice>
+          <Notice tone="error" action={<Button size="sm" variant="outline" onClick={() => load()}>Try again</Button>}>{loadError}</Notice>
         ) : visible.length === 0 ? (
           <EmptyState
             icon={<FileText className="h-8 w-8" />}
@@ -164,11 +165,11 @@ export default function DocumentsPage() {
               <div className="mb-4">
                 <Notice tone="warning">
                   {counts.failed} document{counts.failed === 1 ? '' : 's'} could not be processed.{' '}
-                  <button type="button" className="font-semibold text-link hover:underline" onClick={() => setStatus('failed')}>Review</button>
+                  <button type="button" className="font-medium text-link hover:underline" onClick={() => setStatus('failed')}>Review</button>
                 </Notice>
               </div>
             )}
-            <ul className="divide-y divide-hairline rounded-md border border-hairline bg-canvas" aria-live="polite">
+            <ul className="divide-y divide-border rounded-md border border-border bg-canvas" aria-live="polite">
               {visible.map((doc) => (
                 <DocumentCard key={doc.id} document={doc} canManage={isAdmin} onDelete={setPendingDelete} />
               ))}

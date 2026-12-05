@@ -10,7 +10,7 @@ import api, {
   type ProbeFailure,
 } from '../../services/api';
 import { PasswordInput } from '../../components/auth/PasswordInput';
-import { Badge, Button, Card, Field, Input, Modal, Notice, PageHeader, SectionHeading, Select, Skeleton, cn } from '../../ui';
+import { Badge, Button, Card, Field, Input, Modal, Notice, PageHeader, SectionHeader, Select, Skeleton, cn } from '../../ui';
 import { toast } from '../../utils/toast';
 
 const FAILURE: Record<ProbeFailure, string> = {
@@ -179,7 +179,7 @@ export default function AISettingsPage() {
 
   if (loadError) {
     return (
-      <div className="mx-auto w-full max-w-3xl px-4 py-section lg:px-8">
+      <div className="mx-auto w-full max-w-content px-4 py-12 sm:px-6 lg:px-10">
         <Notice tone="error">{loadError}</Notice>
       </div>
     );
@@ -188,7 +188,7 @@ export default function AISettingsPage() {
   const defaults = current?.platform_defaults;
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 py-8 lg:px-8 lg:py-section">
+    <div className="mx-auto w-full max-w-content px-4 py-8 sm:px-6 lg:px-10 lg:py-12">
       <PageHeader
         eyebrow="Administration"
         title="AI models"
@@ -202,7 +202,7 @@ export default function AISettingsPage() {
           {error && <Notice tone="error">{error}</Notice>}
 
           <Card>
-            <SectionHeading description="Answers are always grounded in your documents, whichever model writes them.">Answering model</SectionHeading>
+            <SectionHeader description="Answers are always grounded in your documents, whichever model writes them." title="Answering model" className="mb-5" />
 
             <div role="radiogroup" aria-label="Model source" className="grid gap-2 sm:grid-cols-2">
               {([
@@ -217,10 +217,10 @@ export default function AISettingsPage() {
                   onClick={() => setMode(id)}
                   className={cn(
                     'rounded-sm border px-4 py-3 text-left transition-colors',
-                    mode === id ? 'border-ink bg-canvas-soft' : 'border-hairline hover:border-field-border'
+                    mode === id ? 'border-ink bg-surface' : 'border-border hover:border-control'
                   )}
                 >
-                  <span className="block text-small font-semibold text-ink">{title}</span>
+                  <span className="block text-caption font-medium text-ink">{title}</span>
                   <span className="mt-0.5 block truncate text-caption text-ink-muted">{detail}</span>
                 </button>
               ))}
@@ -267,8 +267,8 @@ export default function AISettingsPage() {
                       <PasswordInput value={apiKey} onChange={(e) => { setApiKey(e.target.value); if (e.target.value) setRemoveKey(false); }} autoComplete="off" spellCheck={false} />
                     </Field>
                     {storedSameProvider && current.chat?.api_key_set && !apiKey && (
-                      <label className="flex items-center gap-2 text-small text-ink-muted">
-                        <input type="checkbox" className="h-4 w-4 accent-[rgb(var(--primary))]" checked={removeKey} onChange={(e) => setRemoveKey(e.target.checked)} />
+                      <label className="flex items-center gap-2 text-caption text-ink-muted">
+                        <input type="checkbox" className="h-4 w-4 accent-[rgb(var(--c-primary))]" checked={removeKey} onChange={(e) => setRemoveKey(e.target.checked)} />
                         Remove the saved key
                       </label>
                     )}
@@ -279,18 +279,18 @@ export default function AISettingsPage() {
                         <Input value={model} onChange={(e) => setModel(e.target.value)} list={modelsListId} autoComplete="off" spellCheck={false} />
                       </Field>
                       <datalist id={modelsListId}>{available.map((m) => <option key={m} value={m} />)}</datalist>
-                      <Button variant="secondary" className="sm:mt-7" leading={<ListRestart className="h-4 w-4" />} loading={listing} onClick={discover}>
+                      <Button variant="outline" className="sm:mt-7" leading={<ListRestart className="h-4 w-4" />} loading={listing} onClick={discover}>
                         Find models
                       </Button>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-3">
-                      <Button variant="secondary" leading={<PlugZap className="h-4 w-4" />} loading={testing} onClick={runTest}
+                      <Button variant="outline" leading={<PlugZap className="h-4 w-4" />} loading={testing} onClick={runTest}
                         disabled={!provider || !model.trim() || Boolean(problems.baseUrl)}>
                         Test connection
                       </Button>
                       {test && (
-                        <p role="status" className={cn('inline-flex items-center gap-1.5 text-small', test.ok ? 'text-success' : 'text-error')}>
+                        <p role="status" className={cn('inline-flex items-center gap-1.5 text-caption', test.ok ? 'text-success' : 'text-error')}>
                           {test.ok ? <CheckCircle2 className="h-4 w-4" aria-hidden /> : <AlertCircle className="h-4 w-4" aria-hidden />}
                           {test.ok ? `Working · answered in ${((test.latency_ms ?? 0) / 1000).toFixed(1)} s` : test.reason ? FAILURE[test.reason] : 'The test failed.'}
                         </p>
@@ -303,7 +303,7 @@ export default function AISettingsPage() {
           </Card>
 
           <Card>
-            <SectionHeading description="Leave empty to follow the platform defaults.">Answer style</SectionHeading>
+            <SectionHeader description="Leave empty to follow the platform defaults." title="Answer style" className="mb-5" />
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Temperature" optional error={problems.temperature}
                 hint={`Lower is more literal. Platform default: ${defaults?.temperature ?? '—'}.`}>
@@ -314,25 +314,25 @@ export default function AISettingsPage() {
                 <Input value={maxTokens} onChange={(e) => setMaxTokens(e.target.value)} inputMode="numeric" placeholder={String(defaults?.max_response_tokens ?? '')} />
               </Field>
             </div>
-            <label className="mt-6 flex items-start gap-3 border-t border-hairline pt-6 text-small text-ink">
-              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[rgb(var(--primary))]" checked={fallback} onChange={(e) => setFallback(e.target.checked)} />
+            <label className="mt-6 flex items-start gap-3 border-t border-border pt-6 text-caption text-ink">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[rgb(var(--c-primary))]" checked={fallback} onChange={(e) => setFallback(e.target.checked)} />
               <span>
-                <span className="font-semibold">Fall back to the platform model</span>
+                <span className="font-medium">Fall back to the platform model</span>
                 <span className="block text-ink-muted">If your model fails or is out of credit, answer with the platform’s instead of showing an error.</span>
               </span>
             </label>
           </Card>
 
           {current.effective_chat_models.length > 0 && (
-            <Card tone="soft">
-              <SectionHeading description="Saved settings. Each model is tried in turn until one answers.">Currently answering</SectionHeading>
+            <Card tone="surface">
+              <SectionHeader description="Saved settings. Each model is tried in turn until one answers." title="Currently answering" className="mb-5" />
               <ol className="space-y-2">
                 {current.effective_chat_models.map((label, i) => {
                   const { provider: p, model: m } = chainLabel(label, providers);
                   return (
-                    <li key={label} className="flex items-center gap-3 text-small">
+                    <li key={label} className="flex items-center gap-3 text-caption">
                       <span className="w-5 text-right tabular-nums text-ink-muted">{i + 1}.</span>
-                      <span className="font-semibold text-ink">{m}</span>
+                      <span className="font-medium text-ink">{m}</span>
                       <Badge>{p}</Badge>
                     </li>
                   );
@@ -341,16 +341,16 @@ export default function AISettingsPage() {
             </Card>
           )}
 
-          <Card tone="soft" bordered={false}>
-            <SectionHeading description="Shared by every organization on this server. Changing them means re-indexing all documents.">Platform-managed</SectionHeading>
-            <dl className="grid gap-4 text-small sm:grid-cols-3">
-              <div><dt className="text-ink-muted">Embedding model</dt><dd className="mt-0.5 break-all font-semibold text-ink">{defaults?.embedding ?? '—'}</dd></div>
-              <div><dt className="text-ink-muted">Dimensions</dt><dd className="mt-0.5 font-semibold text-ink">{defaults?.embedding_dimensions}</dd></div>
-              <div><dt className="text-ink-muted">Re-ranker</dt><dd className="mt-0.5 break-all font-semibold text-ink">{defaults?.rerank}</dd></div>
+          <Card tone="surface">
+            <SectionHeader description="Shared by every organization on this server. Changing them means re-indexing all documents." title="Platform-managed" className="mb-5" />
+            <dl className="grid gap-4 text-caption sm:grid-cols-3">
+              <div><dt className="text-ink-muted">Embedding model</dt><dd className="mt-0.5 break-all font-medium text-ink">{defaults?.embedding ?? '—'}</dd></div>
+              <div><dt className="text-ink-muted">Dimensions</dt><dd className="mt-0.5 font-medium text-ink">{defaults?.embedding_dimensions}</dd></div>
+              <div><dt className="text-ink-muted">Re-ranker</dt><dd className="mt-0.5 break-all font-medium text-ink">{defaults?.rerank}</dd></div>
             </dl>
           </Card>
 
-          <div className="flex flex-col-reverse gap-2 border-t border-hairline pt-6 sm:flex-row sm:justify-between">
+          <div className="flex flex-col-reverse gap-2 border-t border-border pt-6 sm:flex-row sm:justify-between">
             <Button variant="ghost" leading={<RotateCcw className="h-4 w-4" />} onClick={() => setConfirmReset(true)} disabled={saving || (!current.chat && current.temperature === null && current.max_response_tokens === null && current.allow_platform_fallback)}>
               Reset to platform defaults
             </Button>

@@ -131,20 +131,20 @@ export default function UploadModal({
             <Notice tone={accepted === results.length ? 'success' : 'warning'}>
               {accepted} of {results.length} file{results.length === 1 ? '' : 's'} accepted. Indexing continues in the background.
             </Notice>
-            <ul className="divide-y divide-hairline rounded-sm border border-hairline">
+            <ul className="divide-y divide-border rounded-sm border border-border">
               {results.map((r, i) => (
                 <li key={`${r.filename}-${i}`} className="flex items-start gap-3 px-4 py-3">
                   {r.status === 'processing'
                     ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-label="Accepted" />
                     : <AlertCircle className={cn('mt-0.5 h-4 w-4 shrink-0', r.status === 'duplicate' ? 'text-warning' : 'text-error')} aria-label={r.status} />}
                   <div className="min-w-0">
-                    <p className="truncate text-small font-semibold text-ink">{r.filename}</p>
+                    <p className="truncate text-caption font-medium text-ink">{r.filename}</p>
                     <p className="text-caption text-ink-muted">{r.message || r.error || r.status}</p>
                   </div>
                 </li>
               ))}
             </ul>
-            <Button variant="secondary" size="sm" onClick={() => setResults(null)}>Upload more</Button>
+            <Button variant="outline" size="sm" onClick={() => setResults(null)}>Upload more</Button>
           </div>
         ) : (
           <>
@@ -154,12 +154,12 @@ export default function UploadModal({
               onDrop={onDrop}
               className={cn(
                 'flex flex-col items-center rounded-md border border-dashed px-6 py-8 text-center transition-colors',
-                dragging ? 'border-focus bg-focus/[0.06]' : 'border-field-border bg-canvas-soft'
+                dragging ? 'border-focus bg-focus/[0.06]' : 'border-control bg-surface'
               )}
             >
               <Upload className="mb-3 h-6 w-6 text-ink-muted" aria-hidden />
               <p className="text-body text-ink">Drop files here, or</p>
-              <Button variant="secondary" size="sm" className="mt-3" onClick={() => picker.current?.click()} disabled={uploading}>
+              <Button variant="outline" size="sm" className="mt-3" onClick={() => picker.current?.click()} disabled={uploading}>
                 Choose files
               </Button>
               <input
@@ -182,12 +182,12 @@ export default function UploadModal({
 
             {files.length > 0 && (
               <div>
-                <ul className="max-h-56 divide-y divide-hairline overflow-y-auto rounded-sm border border-hairline">
+                <ul className="max-h-56 divide-y divide-border overflow-y-auto rounded-sm border border-border">
                   {files.map((entry) => (
                     <li key={entry.id} className="flex items-center gap-3 px-4 py-2.5">
                       <FileIcon className={cn('h-4 w-4 shrink-0', entry.error ? 'text-error' : 'text-ink-muted')} aria-hidden />
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-small font-semibold text-ink">{entry.file.name}</p>
+                        <p className="truncate text-caption font-medium text-ink">{entry.file.name}</p>
                         <p className={cn('text-caption', entry.error ? 'text-error' : 'text-ink-muted')}>
                           {entry.error ?? size(entry.file.size)}
                         </p>
@@ -228,7 +228,7 @@ export default function UploadModal({
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-valuenow={Math.round(progress * 100)}
-                  className="h-1.5 overflow-hidden rounded-full bg-canvas-tint"
+                  className="h-1.5 overflow-hidden rounded-full bg-surface-strong"
                 >
                   <div className="h-full bg-primary transition-[width] duration-200" style={{ width: `${Math.round(progress * 100)}%` }} />
                 </div>

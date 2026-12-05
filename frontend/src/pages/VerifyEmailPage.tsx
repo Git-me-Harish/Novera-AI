@@ -56,7 +56,7 @@ export default function VerifyEmailPage() {
   return (
     <AuthLayout
       title={status === 'verified' ? 'Email verified' : 'Verification failed'}
-      footer={<Link to="/login" className="font-semibold">Go to sign in</Link>}
+      footer={<Link to="/login" className="font-medium text-ink underline">Go to sign in</Link>}
     >
       {status === 'verified' ? (
         <p className="text-body text-ink-muted">Thanks — taking you on in a moment.</p>
@@ -67,7 +67,7 @@ export default function VerifyEmailPage() {
           {isAuthenticated && !resent && (
             <Button loading={resending} onClick={resend}>Send a new link</Button>
           )}
-          {!isAuthenticated && <p className="text-small text-ink-muted">Sign in to request a new verification link.</p>}
+          {!isAuthenticated && <p className="text-caption text-ink-muted">Sign in to request a new verification link.</p>}
         </div>
       )}
     </AuthLayout>

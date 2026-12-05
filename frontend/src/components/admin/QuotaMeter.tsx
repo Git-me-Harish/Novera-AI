@@ -26,15 +26,15 @@ export function QuotaMeter({ label, entry, format = (n) => n.toLocaleString() }:
   return (
     <div>
       <div className="flex items-baseline justify-between gap-3">
-        <p className="text-small font-semibold text-ink">{label}</p>
-        <p className="text-small tabular-nums text-ink-muted">
+        <p className="text-caption font-medium text-ink">{label}</p>
+        <p className="text-caption tabular-nums text-ink-muted">
           {format(used)} {unlimited ? 'used · no limit' : <>of {format(entry.limit as number)}</>}
         </p>
       </div>
       {!unlimited && (
         <>
           <div
-            className="mt-2 h-2 overflow-hidden rounded-full bg-canvas-tint"
+            className="mt-2 h-2 overflow-hidden rounded-full bg-surface-strong"
             role="meter"
             aria-label={label}
             aria-valuemin={0}

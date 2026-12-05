@@ -40,7 +40,7 @@ export default function ResetPasswordModal({ member, onClose }: { member: AdminU
       description={`${member.email} is signed out everywhere. Share the new password securely.`}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
           <Button type="submit" form="reset-password" loading={saving}>Set password</Button>
         </>
       }

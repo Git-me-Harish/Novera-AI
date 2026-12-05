@@ -16,7 +16,7 @@ function CitationChip({ number, source, onActivate }: { number: number; source?:
     <button
       type="button"
       onClick={() => onActivate(number)}
-      className="mx-0.5 inline-flex h-5 min-w-[20px] -translate-y-px items-center justify-center rounded-xs bg-canvas-tint px-1 align-middle text-caption font-semibold text-ink transition-colors hover:bg-ink hover:text-canvas"
+      className="mx-0.5 inline-flex h-5 min-w-5 -translate-y-px items-center justify-center rounded-xs bg-surface-strong px-1 align-middle font-mono text-micro text-ink transition-colors hover:bg-primary hover:text-primary-on"
       aria-label={source ? `Source ${number}: ${source.document}${source.page ? `, page ${source.page}` : ''}` : `Source ${number}`}
       title={source ? `${source.document}${source.page ? ` · p. ${source.page}` : ''}` : undefined}
     >
@@ -28,7 +28,7 @@ function CitationChip({ number, source, onActivate }: { number: number; source?:
 function UserMessage({ content }: { content: string }) {
   return (
     <div className="flex justify-end">
-      <div className="max-w-[85%] whitespace-pre-wrap rounded-md bg-canvas-tint px-4 py-3 text-body-loose text-ink">
+      <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-lg bg-surface px-4 py-3 text-body text-ink sm:px-5">
         {content}
       </div>
     </div>
@@ -84,7 +84,7 @@ function AssistantMessage({ message }: { message: ChatMessage }) {
   return (
     <article className="group animate-rise-in" aria-label="Answer">
       {(isError || abstained) && (
-        <p className={cn('mb-2 flex items-center gap-1.5 text-caption font-semibold', isError ? 'text-error' : 'text-warning')}>
+        <p className={cn('mb-3 inline-flex items-center gap-1.5 rounded-pill px-2.5 py-1 font-mono text-label uppercase', isError ? 'bg-error-wash text-error' : 'bg-warning-wash text-warning')}>
           <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
           {isError ? 'Something went wrong' : 'Not found in your documents'}
         </p>
@@ -95,13 +95,13 @@ function AssistantMessage({ message }: { message: ChatMessage }) {
         </ReactMarkdown>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-1">
+      <div className="mt-4 flex flex-wrap items-center gap-1">
         {sources.length > 0 && (
           <button
             type="button"
             onClick={() => setShowSources((v) => !v)}
             aria-expanded={showSources}
-            className="inline-flex items-center gap-1.5 rounded-xs px-2 py-1 text-caption font-semibold text-ink-muted transition-colors hover:bg-ink/[0.06] hover:text-ink"
+            className="inline-flex min-h-8 items-center gap-1.5 rounded-pill border border-border px-3 font-mono text-label uppercase text-ink transition-colors hover:border-ink pointer-coarse:min-h-10"
           >
             {sources.length} source{sources.length === 1 ? '' : 's'}
             {showSources ? <ChevronUp className="h-3.5 w-3.5" aria-hidden /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden />}
@@ -114,7 +114,7 @@ function AssistantMessage({ message }: { message: ChatMessage }) {
       </div>
 
       {showSources && sources.length > 0 && (
-        <ol className="mt-3 grid gap-2 lg:grid-cols-2" aria-label="Sources for this answer">
+        <ol className="mt-4 grid gap-3 md:grid-cols-2" aria-label="Sources for this answer">
           {sources.map((source, index) => (
             <SourceCard
               key={`${source.chunk_id}-${index}`}

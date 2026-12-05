@@ -22,9 +22,9 @@ export default function ToastContainer() {
   const others = toasts.filter((t) => t.type !== 'error');
 
   const render = (t: Toast) => (
-    <div key={t.id} className="pointer-events-auto flex items-start gap-3 rounded-md border border-hairline bg-canvas px-4 py-3 animate-rise-in">
+    <div key={t.id} className="pointer-events-auto flex items-start gap-3 rounded-md border border-border bg-canvas px-4 py-3 animate-rise-in">
       {ICONS[t.type]}
-      <p className="flex-1 text-small text-ink">{t.message}</p>
+      <p className="flex-1 text-caption text-ink">{t.message}</p>
       {t.action && (
         <button
           type="button"
@@ -32,7 +32,7 @@ export default function ToastContainer() {
             t.action?.onClick();
             toast.remove(t.id);
           }}
-          className="text-small font-semibold text-link hover:underline"
+          className="text-caption font-medium text-link hover:underline"
         >
           {t.action.label}
         </button>

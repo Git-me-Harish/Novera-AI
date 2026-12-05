@@ -47,7 +47,7 @@ export const PromptBar = forwardRef<PromptBarHandle, {
         event.preventDefault();
         if (canSend) onSubmit();
       }}
-      className="rounded-md border border-field-border bg-canvas transition-colors focus-within:border-focus"
+      className="rounded-lg border border-control bg-canvas transition-colors focus-within:border-ink"
     >
       <label htmlFor="prompt" className="sr-only">Message</label>
       <textarea
@@ -60,10 +60,10 @@ export const PromptBar = forwardRef<PromptBarHandle, {
         placeholder={placeholder}
         maxLength={MAX_QUERY_CHARS + 200}
         aria-describedby="prompt-hint"
-        className="block w-full resize-none bg-transparent px-4 pt-3.5 text-body-loose text-ink placeholder:text-ink-muted/80 focus:outline-none"
+        className="block w-full resize-none bg-transparent px-4 pt-3.5 text-body text-ink focus:outline-none sm:px-5 sm:pt-4"
       />
-      <div className="flex items-center justify-between gap-3 px-3 pb-3 pt-1">
-        <p id="prompt-hint" className={cn('text-caption', remaining < 0 ? 'text-error' : 'text-ink-muted')}>
+      <div className="flex items-center justify-between gap-3 pb-2.5 pl-4 pr-2.5 pt-1 sm:pl-5">
+        <p id="prompt-hint" className={cn('min-w-0 truncate text-micro', remaining < 0 ? 'text-error' : 'text-ink-muted')}>
           {remaining < 200
             ? remaining < 0 ? `${-remaining} characters over the limit` : `${remaining} characters left`
             : hint ?? 'Enter to send · Shift+Enter for a new line'}
@@ -72,7 +72,7 @@ export const PromptBar = forwardRef<PromptBarHandle, {
           type="submit"
           disabled={!canSend}
           aria-label="Send message"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xs bg-primary text-on-primary transition-colors hover:bg-primary-pressed disabled:bg-canvas-tint disabled:text-disabled"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary text-primary-on transition-opacity hover:opacity-90 disabled:bg-surface-strong disabled:text-ink-muted"
         >
           <ArrowUp className="h-5 w-5" aria-hidden />
         </button>

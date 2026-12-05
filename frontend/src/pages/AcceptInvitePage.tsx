@@ -38,7 +38,7 @@ export default function AcceptInvitePage() {
 
   if (loadError) {
     return (
-      <AuthLayout title="Invitation unavailable" footer={<Link to="/login" className="font-semibold">Go to sign in</Link>}>
+      <AuthLayout title="Invitation unavailable" footer={<Link to="/login" className="font-medium text-ink underline">Go to sign in</Link>}>
         <p className="text-body text-ink-muted">{loadError}</p>
         <p className="mt-2 text-body text-ink-muted">Ask your administrator to send a new invitation.</p>
       </AuthLayout>

@@ -72,7 +72,7 @@ export default function DocumentViewer({ info, onClose }: { info: DocumentInfo; 
       description={`${info.file_size_mb} MB · ${info.total_pages} page${info.total_pages === 1 ? '' : 's'}`}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>Close</Button>
+          <Button variant="outline" onClick={onClose}>Close</Button>
           <Button leading={<Download className="h-4 w-4" />} loading={downloading} onClick={download}>Download original</Button>
         </>
       }
@@ -82,10 +82,10 @@ export default function DocumentViewer({ info, onClose }: { info: DocumentInfo; 
       ) : error ? (
         <Notice tone="error">{error}</Notice>
       ) : pdfUrl ? (
-        <iframe src={pdfUrl} title={`Preview of ${info.filename}`} className="h-[65vh] w-full rounded-sm border border-hairline bg-canvas-soft" />
+        <iframe src={pdfUrl} title={`Preview of ${info.filename}`} className="h-[65vh] w-full rounded-sm border border-border bg-surface" />
       ) : text ? (
         <>
-          <pre className="whitespace-pre-wrap break-words rounded-sm border border-hairline bg-canvas-soft p-4 font-mono text-small leading-relaxed text-ink">
+          <pre className="whitespace-pre-wrap break-words rounded-sm border border-border bg-surface p-4 font-mono text-caption leading-relaxed text-ink">
             {text.content}
           </pre>
           {text.is_truncated && <p className="mt-3 text-caption text-ink-muted">Showing the beginning of the file. Download it to read the rest.</p>}

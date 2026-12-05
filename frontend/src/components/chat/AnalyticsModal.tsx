@@ -43,9 +43,9 @@ export default function AnalyticsModal({ conversationId, onClose }: { conversati
   const answered = data ? CONFIDENCE.reduce((sum, c) => sum + data.confidence_distribution[c.key], 0) : 0;
 
   return (
-    <Modal open onClose={onClose} size="lg" title="Conversation summary" footer={<Button variant="secondary" onClick={onClose}>Close</Button>}>
+    <Modal open onClose={onClose} size="lg" title="Conversation summary" footer={<Button variant="outline" onClick={onClose}>Close</Button>}>
       {error ? (
-        <Notice tone="error" action={<Button size="sm" variant="secondary" onClick={load}>Try again</Button>}>{error}</Notice>
+        <Notice tone="error" action={<Button size="sm" variant="outline" onClick={load}>Try again</Button>}>{error}</Notice>
       ) : !data ? (
         <div className="space-y-3">
           <Skeleton className="h-20" />
@@ -61,17 +61,17 @@ export default function AnalyticsModal({ conversationId, onClose }: { conversati
               ['Sources cited', data.total_sources_cited],
               ['Duration', duration(data.duration_minutes)],
             ].map(([label, value]) => (
-              <div key={label as string} className="rounded-sm bg-canvas-soft p-4">
+              <div key={label as string} className="rounded-sm bg-surface p-4">
                 <dt className="text-caption text-ink-muted">{label}</dt>
-                <dd className="mt-1 text-heading-sm font-heavy tabular-nums text-ink">{value}</dd>
+                <dd className="mt-1 font-display text-heading-sm tabular-nums text-ink">{value}</dd>
               </div>
             ))}
           </dl>
 
           {answered > 0 && (
             <section>
-              <h3 className="mb-2 text-small font-semibold text-ink">Answer confidence</h3>
-              <div className="flex h-2 overflow-hidden rounded-full bg-canvas-tint" role="img"
+              <h3 className="mb-2 text-caption font-medium text-ink">Answer confidence</h3>
+              <div className="flex h-2 overflow-hidden rounded-full bg-surface-strong" role="img"
                 aria-label={CONFIDENCE.map((c) => `${c.label}: ${data.confidence_distribution[c.key]}`).join(', ')}>
                 {CONFIDENCE.map((c) => (
                   <div key={c.key} className={c.bar} style={{ width: `${(data.confidence_distribution[c.key] / answered) * 100}%` }} />
@@ -89,13 +89,13 @@ export default function AnalyticsModal({ conversationId, onClose }: { conversati
           )}
 
           <section>
-            <h3 className="mb-2 text-small font-semibold text-ink">Documents used</h3>
+            <h3 className="mb-2 text-caption font-medium text-ink">Documents used</h3>
             {data.documents_referenced.length === 0 ? (
-              <p className="text-small text-ink-muted">No answer in this conversation cited a document.</p>
+              <p className="text-caption text-ink-muted">No answer in this conversation cited a document.</p>
             ) : (
-              <ul className="divide-y divide-hairline rounded-sm border border-hairline">
+              <ul className="divide-y divide-border rounded-sm border border-border">
                 {data.documents_referenced.map((doc) => (
-                  <li key={doc} className="flex items-center gap-3 px-4 py-2.5 text-small text-ink">
+                  <li key={doc} className="flex items-center gap-3 px-4 py-2.5 text-caption text-ink">
                     <FileText className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden />
                     <span className="min-w-0 flex-1 truncate">{doc}</span>
                     {doc === data.primary_document && <Badge>Most used</Badge>}
@@ -107,7 +107,7 @@ export default function AnalyticsModal({ conversationId, onClose }: { conversati
 
           {data.time_periods_discussed.length > 0 && (
             <section>
-              <h3 className="mb-2 text-small font-semibold text-ink">Periods discussed</h3>
+              <h3 className="mb-2 text-caption font-medium text-ink">Periods discussed</h3>
               <div className="flex flex-wrap gap-2">
                 {data.time_periods_discussed.map((p) => <Badge key={p}>{p}</Badge>)}
               </div>
