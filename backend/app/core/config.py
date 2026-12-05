@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 from pathlib import Path
-from typing import List, Optional, Union
+from typing import List, Literal, Optional, Union
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -99,6 +99,10 @@ class Settings(BaseSettings):
     # them: 0 turns thinking off where the model allows it (Flash); models
     # that cannot disable it (Pro) use their minimum. -1 = provider default.
     llm_thinking_budget: int = Field(default=0, ge=-1, le=32768)
+    # Gemini 3 and later take a level instead of a budget. "minimal" is
+    # near-off; models without it (Pro, Gemini 4, 3.8 Flash) get "low".
+    # "default" leaves the model's own default (often "high": slow, costly).
+    llm_thinking_level: Literal["default", "minimal", "low", "medium", "high"] = "minimal"
 
     embedding_provider: Optional[str] = None
     embedding_model: Optional[str] = None
@@ -224,11 +228,19 @@ class Settings(BaseSettings):
     llm_max_concurrency: int = Field(default=4, ge=1, le=32)
     llm_answer_timeout_seconds: int = Field(default=12, ge=2, le=60)
     llm_attempt_timeout_seconds: int = Field(default=6, ge=1, le=30)
+    # Send one duplicate request when a call is still running after this many
+    # seconds (providers occasionally stall a request); 0 disables hedging.
+    llm_hedge_after_seconds: float = Field(default=4.0, ge=0, le=30)
 
     # Guardrails:
     enable_input_guardrails: bool = True
+    # Claim-level grounding of every document answer before it is shown.
     enable_output_guardrails: bool = True
-    hallucination_threshold: float = 0.3
+    # Model check of claims the deterministic pass cannot settle (paraphrase,
+    # negation): "doubtful" only those (default; usually no extra call),
+    # "all" every factual claim (one extra call per answer), "off" none.
+    grounding_verifier: Literal["off", "doubtful", "all"] = "doubtful"
+    grounding_verifier_timeout_seconds: float = Field(default=8.0, gt=0, le=60)
 
     # Query Classification:
     enable_llm_classification: bool = Field(default=True)

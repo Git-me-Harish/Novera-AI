@@ -87,9 +87,53 @@ async def test_gemini_maps_roles_and_detects_safety_block(transport):
     assert result.text is None
 
 
+@pytest.mark.parametrize("model,option,expected", [
+    ("gemini-3.1-flash-lite", None, "minimal"),       # platform default: near-off
+    ("models/gemini-3.6-flash", None, "minimal"),
+    ("gemini-3.1-pro-preview", None, "low"),          # Pro has no "minimal"
+    ("gemini-4-neon", None, "low"),
+    ("gemini-3.8-flash", None, "low"),
+    ("gemini-3.6-flash", "high", "high"),             # per-model override
+    ("gemini-3.6-flash", "default", None),            # leave the model's default
+    ("gemini-2.5-flash", None, None),                 # 2.5 takes a budget instead
+])
+def test_gemini_thinking_level(model, option, expected):
+    from app.services.ai.chat import gemini_thinking_level
+
+    extra = (("thinking_level", option),) if option else ()
+    assert gemini_thinking_level(ModelSpec("gemini", model, "k", extra=extra)) == expected
+
+
+async def test_gemini_3_sends_thinking_level_and_reserves_output(transport):
+    calls, state = transport
+    state["responder"] = lambda r, b: httpx.Response(200, json={
+        "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "ok"}]}}],
+        "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 1, "thoughtsTokenCount": 7},
+    })
+    spec = ModelSpec("gemini", "gemini-3.6-flash", "k", extra=(("thinking_level", "low"),))
+    result = await GeminiChat(spec).complete(MESSAGES, max_tokens=100)
+    config = calls[0]["json"]["generationConfig"]
+    assert config["thinkingConfig"] == {"thinkingLevel": "low"}
+    assert config["maxOutputTokens"] == 100 + 1024
+    assert result.usage.completion_tokens == 8, "thinking tokens are billed as output"
+
+
 @pytest.mark.parametrize("status,body,billing,retryable", [
     (429, "Your prepayment credits are depleted", True, False),
     (429, "Too many requests", False, True),
+    # Gemini phrases a per-minute limit like a billing problem; the structured
+    # quota id says it is a rate limit, so it must be retried, not circuit-broken.
+    (429, json.dumps({"error": {"code": 429, "status": "RESOURCE_EXHAUSTED",
+                                "message": "You exceeded your current quota, please check your plan and billing details.",
+                                "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [
+                                    {"quotaId": "GenerateRequestsPerMinutePerProjectPerModel"}]},
+                                    {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "3s"}]}}),
+     False, True),
+    (429, json.dumps({"error": {"message": "You exceeded your current quota, please check your plan and billing details.",
+                                "details": [{"violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel"}]}]}}),
+     True, False),
+    (429, '{"error": {"message": "You exceeded your current quota, please check your plan and billing details.", "code": "insufficient_quota"}}', True, False),
+    (429, '{"error": {"message": "Rate limit reached for requests", "code": "rate_limit_exceeded"}}', False, True),
     (402, "payment required", True, False),
     (503, "overloaded", False, True),
     (401, "invalid api key", False, False),
