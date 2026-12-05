@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   backend:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # Playwright does not support 26.04 yet
     timeout-minutes: 20
     defaults:
       run:
@@ -57,7 +57,7 @@ jobs:
         run: python -m pytest tests/test_phase0_release_blockers.py tests/test_evaluation_foundation.py tests/test_rag_correctness.py tests/test_ai_providers.py tests/test_ai_settings_api.py tests/test_conversation_store.py tests/test_auth_token_flows.py tests/test_tenancy.py tests/test_document_editor_api.py tests/test_branding.py tests/test_theme.py tests/test_rag_foundations.py tests/test_ingestion.py tests/test_retrieval_engine.py tests/test_grounding.py tests/test_starter_questions.py tests/test_chat_experience.py -q
 
   frontend:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # Playwright does not support 26.04 yet
     timeout-minutes: 30
     defaults:
       run:
