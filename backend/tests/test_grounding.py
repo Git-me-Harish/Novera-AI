@@ -309,7 +309,9 @@ def service(monkeypatch):
         return None  # verifier unavailable
 
     monkeypatch.setattr(chat_module.llm_service, "complete", fake_complete)
-    sources = [{"document": "policy.pdf", "page": n, "chunk_id": f"c{n}"} for n in PASSAGES]
+    # Independent of the machine's model configuration (CI has no LLM_PROVIDER).
+    monkeypatch.setattr(chat_module, "utility_chain", lambda: "test-chain")
+    sources =[{"document": "policy.pdf", "page": n, "chunk_id": f"c{n}"} for n in PASSAGES]
 
     async def run(retrieval_confidence=0.99, conversational=False):
         return await chat_module.chat_service._generate_validated(

@@ -12,9 +12,9 @@ RUN npm run build
 
 
 # ============================================================
-# STAGE 2 — Backend (Python 3.11-slim)
+# STAGE 2 — Backend (Python 3.12-slim, same as development and CI)
 # ============================================================
-FROM python:3.11-slim
+FROM python:3.12-slim
 
 # System dependencies — grouped to minimise layer count
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -58,25 +58,15 @@ COPY --from=frontend-build /frontend/dist ./frontend/dist
 # Runtime directories
 RUN mkdir -p data/uploads/branding data/processed logs
 
-# Non-root user for security
+# Non-root user for security. The image starts as root only so start.sh can
+# hand a freshly attached host disk (owned by root) to this user; it then
+# drops to `novera` before running anything else. docker-compose sets
+# `user: novera` directly.
 RUN addgroup --system novera && adduser --system --group novera && \
-    chown -R novera:novera /app
-USER novera
+    chown -R novera:novera /app && chmod -R u+rwX /app/data /app/logs
 
 EXPOSE 8000
 
-# ── Gunicorn with uvicorn workers ─────────────────────────────────────────────
-# WEB_CONCURRENCY defaults to 2. Render sets this automatically based on
-# the instance type. Uvicorn workers handle async I/O properly.
-# --timeout 120 gives slow LLM calls room to complete.
-# --graceful-timeout 30 ensures in-flight requests finish before shutdown.
-CMD gunicorn app.main:app \
-    --worker-class uvicorn.workers.UvicornWorker \
-    --workers ${WEB_CONCURRENCY:-2} \
-    --bind 0.0.0.0:${PORT:-8000} \
-    --timeout 120 \
-    --graceful-timeout 30 \
-    --keep-alive 5 \
-    --log-level info \
-    --access-logfile - \
-    --error-logfile -
+# Migrations, the document worker, then Gunicorn with Uvicorn workers; see
+# scripts/start.sh. docker-compose overrides this with its own dev command.
+CMD ["bash", "/app/scripts/start.sh"]

@@ -30,7 +30,8 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 # Convert async URL to sync for Alembic
-sync_db_url = settings.database_url.replace("postgresql+asyncpg", "postgresql+psycopg2")
+# (also accepts the bare postgres:// / postgresql:// URLs hosts such as Render give)
+sync_db_url = settings.sync_database_url
 # Alembic's ConfigParser treats '%' as interpolation syntax. Database URLs
 # commonly contain percent-encoded credentials (for example %40), so escape
 # percent signs when writing through ConfigParser.

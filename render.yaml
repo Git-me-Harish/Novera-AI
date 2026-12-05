@@ -1,0 +1,144 @@
+# Render Blueprint: Novera production (deploys the `main` branch).
+#
+# One container runs the API, the built web app and the document worker,
+# because the worker reads uploaded files from the same persistent disk and a
+# Render disk attaches to a single service. See docs/DEPLOYMENT.md.
+#
+# Secrets are never written here: entries marked `sync: false` are asked for
+# when the Blueprint is first applied and are then managed in the dashboard.
+
+databases:
+  - name: novera-db
+    databaseName: novera
+    user: novera
+    plan: basic-256mb
+    region: singapore
+    postgresMajorVersion: "16"
+    # Private network only; no connections from the internet.
+    ipAllowList: []
+
+services:
+  # Redis: cache, rate limits and the durable document-processing queue.
+  - type: keyvalue
+    name: novera-redis
+    plan: starter            # the free plan does not persist the queue
+    region: singapore
+    # Queued uploads live in Redis Streams; evicting them would lose jobs.
+    maxmemoryPolicy: noeviction
+    ipAllowList: []
+
+  - type: web
+    name: novera
+    runtime: docker
+    plan: standard           # 2 GB: API workers + document worker + OCR/LibreOffice
+    region: singapore
+    branch: main
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/health/live
+    # Deploy a push to main only after its GitHub checks pass.
+    autoDeployTrigger: checksPass
+    disk:
+      name: novera-data
+      mountPath: /app/data   # uploads, branding images, processed files
+      sizeGB: 10
+    envVars:
+      # ── Infrastructure (wired automatically) ──────────────────────────────
+      - key: DATABASE_URL
+        fromDatabase:
+          name: novera-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: novera-redis
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: AI_SECRETS_KEY
+        generateValue: true
+      - key: ENVIRONMENT
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: APP_NAME
+        value: Novera
+      - key: WEB_CONCURRENCY
+        value: "2"
+      # Render's proxy appends the caller's address to X-Forwarded-For.
+      - key: TRUSTED_PROXY_HOPS
+        value: "1"
+
+      # ── First administrator (created by migration 002 on first deploy) ───
+      - key: DEFAULT_ADMIN_EMAIL
+        sync: false
+      - key: DEFAULT_ADMIN_PASSWORD
+        sync: false
+
+      # ── Public address (the app's own https://… URL) ──────────────────────
+      - key: FRONTEND_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+
+      # ── AI providers ──────────────────────────────────────────────────────
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: COHERE_API_KEY
+        sync: false
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: LLM_MODEL
+        value: gemini-3.1-flash-lite
+      - key: EMBEDDING_PROVIDER
+        value: cohere
+      - key: EMBEDDING_MODEL
+        value: embed-v4.0
+      - key: EMBEDDING_DIMENSIONS
+        value: "1536"
+      - key: RERANK_PROVIDER
+        value: cohere
+      - key: RERANK_MODEL
+        value: rerank-english-v3.0
+      - key: LLM_PRICING
+        value: '{"gemini:gemini-3.1-flash-lite": {"input": 0.25, "output": 1.50}}'
+
+      # ── Answer quality (same values the evaluations ran with) ─────────────
+      - key: TEMPERATURE
+        value: "0.1"
+      - key: MAX_RESPONSE_TOKENS
+        value: "2500"
+      - key: MAX_CONTEXT_TOKENS
+        value: "8000"
+      - key: RETRIEVAL_TOP_K
+        value: "12"
+      - key: RERANK_TOP_K
+        value: "5"
+      - key: SIMILARITY_THRESHOLD
+        value: "0.4"
+      - key: GLOBAL_SEARCH_TOP_K
+        value: "7"
+      - key: SCOPED_SEARCH_TOP_K
+        value: "5"
+      - key: CONTEXT_TIMEOUT_HOURS
+        value: "2"
+      - key: GROUNDING_VERIFIER
+        value: doubtful
+
+      # ── Accounts ──────────────────────────────────────────────────────────
+      - key: REGISTRATION_MODE
+        value: invite_only
+      - key: ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "30"
+
+      # ── Email (invitations, password resets) ──────────────────────────────
+      - key: SMTP_HOST
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM_EMAIL
+        sync: false
