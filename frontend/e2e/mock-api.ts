@@ -19,7 +19,11 @@ export interface MockOptions {
   chatDelayMs?: number;
   empty?: boolean;
   /** Overrides POST /chat's answer, grounding and confidence. */
-  chatReply?: { answer?: string; grounding?: unknown; confidence?: string };
+  /** Generate this many audit events (paged by limit/cursor) instead of the four fixtures. */
+  auditEvents?: number;
+  /** Return this many chunks for a document instead of the eight fixtures. */
+  chunkCount?: number;
+  chatReply?: { answer?: string; grounding?: unknown; confidence?: string; finishReason?: string };
 }
 
 export interface MockState {
@@ -138,6 +142,9 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       state.conversations = state.conversations.filter((c) => c.id !== match![1]);
       return json(route, { message: 'deleted' });
     }
+    if (key === 'GET /chat/starters') {
+      return json(route, { questions: options.empty ? [] : ['Who approves a group loan above the branch limit?', 'What documents are needed for client KYC?'] });
+    }
     if (key === 'POST /chat') {
       if (options.chatDelayMs) await new Promise((resolve) => setTimeout(resolve, options.chatDelayMs));
       const { query, conversation_id } = body();
@@ -150,7 +157,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         confidence: options.chatReply?.confidence ?? 'high', status: 'success',
         grounding: options.chatReply?.grounding ?? GROUNDED,
         suggestions: ['What happens if a member misses two meetings?', 'Who approves a group loan?'],
-        metadata: { chunks_used: 2, searched_documents: true },
+        metadata: { chunks_used: 2, searched_documents: true, finish_reason: options.chatReply?.finishReason ?? 'stop' },
       });
     }
 
@@ -162,7 +169,10 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       if (match[2] === 'info') {
         return json(route, { ...doc, original_filename: doc.filename, file_size_mb: 2.4, has_tables: true, has_images: false, mime_type: 'application/pdf', preview_type: 'pdf', is_previewable: true });
       }
-      if (match[2] === 'chunks') return json(route, CHUNKS);
+      if (match[2] === 'chunks') {
+        if (!options.chunkCount) return json(route, CHUNKS);
+        return json(route, Array.from({ length: options.chunkCount }, (_, i) => ({ ...CHUNKS[i % CHUNKS.length], id: `chunk-${i + 1}`, chunk_index: i, title: `Section ${i + 1}` })));
+      }
       if (match[2] === 'edit-stats') return json(route, { total_chunks: 8, edited_chunks: 1, unedited_chunks: 7, total_edits: 1, edit_percentage: 12.5 });
       return json(route, { content: 'Preview text', is_truncated: false, total_size: 12, preview_size: 12 });
     }
@@ -178,9 +188,20 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     if (key === 'GET /admin/stats/system') return json(route, { total_users: 5, total_documents: 5, total_chunks: 260, active_sessions: 3, storage_used_mb: 1228.8 });
     if (key === 'GET /organization/usage') return json(route, USAGE);
     if (key === 'GET /organization/invitations') return json(route, { items: INVITATIONS });
-    if (key === 'GET /organization/audit-log') return json(route, { items: AUDIT, next_cursor: null });
+    if (key === 'GET /organization/audit-log') {
+      const all = options.auditEvents
+        ? Array.from({ length: options.auditEvents }, (_, i) => ({ ...AUDIT[i % AUDIT.length], id: `a-${i + 1}`, details: { ...AUDIT[i % AUDIT.length].details, n: i + 1 } }))
+        : AUDIT;
+      const start = Number(url.searchParams.get('cursor') ?? 0);
+      const limit = Number(url.searchParams.get('limit') ?? 50);
+      const end = start + limit;
+      return json(route, { items: all.slice(start, end), next_cursor: end < all.length ? String(end) : null });
+    }
     if (key === 'GET /ai/providers') return json(route, { providers: AI_PROVIDERS });
     if (key === 'GET /organization/ai-settings') return json(route, AI_SETTINGS);
+    if (key === 'POST /organization/ai-settings/models') {
+      return json(route, { ok: true, models: ['claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2'] });
+    }
 
     state.unhandled.push(key);
     return json(route, { detail: `Not mocked: ${key}` }, 404);

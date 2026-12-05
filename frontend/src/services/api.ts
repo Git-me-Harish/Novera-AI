@@ -243,6 +243,8 @@ export interface ChatMessage {
     error?: boolean;
     reformulated_query?: string;
     grounding?: Grounding | null;
+    /** Why generation ended; "provider_unavailable" marks an outage notice. */
+    finish_reason?: string | null;
   };
 }
 
@@ -289,6 +291,7 @@ export interface ChatResponse {
   grounding?: Grounding | null;
   metadata: {
     chunks_used?: number;
+    finish_reason?: string | null;
     tokens?: any;
     searched_documents?: boolean;
     retrieval_metadata?: any;
@@ -579,6 +582,12 @@ class APIService {
     return response.data;
   }
 
+  /** Starter questions written from the organization's own documents. */
+  async getStarterQuestions(): Promise<string[]> {
+    const response = await client.get<{ questions: string[] }>('/chat/starters');
+    return response.data.questions ?? [];
+  }
+
   async getConversationAnalytics(conversationId: string): Promise<any> {
     const response = await client.get(`/chat/conversations/${conversationId}/analytics`);
     return response.data;
@@ -640,6 +649,21 @@ class APIService {
   }): Promise<{ total: number; documents: Document[] }> {
     const response = await client.get('/documents', { params });
     return response.data;
+  }
+
+  /**
+   * Every document the user can see, fetched in pages of 100 (the API's
+   * maximum page size) and capped so a very large library cannot stall the page.
+   */
+  async listEveryDocument(maxDocuments = 5000): Promise<Document[]> {
+    const pageSize = 100;
+    const all: Document[] = [];
+    for (let skip = 0; skip < maxDocuments; skip += pageSize) {
+      const { total, documents } = await this.getDocuments({ skip, limit: pageSize });
+      all.push(...documents);
+      if (documents.length < pageSize || all.length >= total) break;
+    }
+    return all;
   }
 
   async getDocumentStatus(documentId: string): Promise<any> {

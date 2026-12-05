@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileText, Search, X } from 'lucide-react';
 import type { ChunkData } from '../../services/api';
-import { Badge, EmptyState, IconButton, Input, Tabs } from '../../ui';
+import { Badge, EmptyState, IconButton, Input, Pagination, Tabs } from '../../ui';
 
 type Filter = 'all' | 'edited' | 'original';
+const PAGE_SIZE = 10;
 
 export const chunkTitle = (chunk: ChunkData) => chunk.title || chunk.section_title || `Chunk ${chunk.chunk_index + 1}`;
 
@@ -11,6 +12,8 @@ export const chunkTitle = (chunk: ChunkData) => chunk.title || chunk.section_tit
 export default function ChunkList({ chunks, onOpen }: { chunks: ChunkData[]; onOpen: (chunk: ChunkData) => void }) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
+  const [page, setPage] = useState(1);
+  const heading = useRef<HTMLElement>(null);
 
   const edited = chunks.filter((c) => c.is_edited).length;
   const visible = useMemo(() => {
@@ -22,8 +25,14 @@ export default function ChunkList({ chunks, onOpen }: { chunks: ChunkData[]; onO
     });
   }, [chunks, query, filter]);
 
+  useEffect(() => setPage(1), [query, filter]);
+  // Deleting the last chunk on a page moves back rather than showing an empty page.
+  const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  const current = Math.min(page, pages);
+  const shown = visible.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
+
   return (
-    <section aria-labelledby="chunks-heading">
+    <section ref={heading} aria-labelledby="chunks-heading" className="scroll-mt-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <h2 id="chunks-heading" className="font-display text-heading-sm">Chunks</h2>
         <div className="relative sm:w-80">
@@ -55,7 +64,7 @@ export default function ChunkList({ chunks, onOpen }: { chunks: ChunkData[]; onO
         </EmptyState>
       ) : (
         <ol className="mt-4 divide-y divide-border rounded-md border border-border bg-canvas">
-          {visible.map((chunk) => (
+          {shown.map((chunk) => (
             <li key={chunk.id}>
               <button
                 type="button"
@@ -79,6 +88,17 @@ export default function ChunkList({ chunks, onOpen }: { chunks: ChunkData[]; onO
           ))}
         </ol>
       )}
+      <Pagination
+        className="mt-4"
+        label="Chunk pages"
+        page={current}
+        pageSize={PAGE_SIZE}
+        total={visible.length}
+        onChange={(next) => {
+          setPage(next);
+          heading.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }}
+      />
     </section>
   );
 }

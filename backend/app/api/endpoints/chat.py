@@ -276,6 +276,27 @@ async def _stream_chat(request: ChatRequest, db: AsyncSession, user_id: str, org
         yield f"data: {json.dumps({'type': 'error', 'error': 'Chat processing failed'})}\n\n"
 
 
+class StarterQuestions(BaseModel):
+    questions: List[str] = []
+
+
+@router.get("/chat/starters", response_model=StarterQuestions)
+async def chat_starters(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Two starter questions written from this organization's documents."""
+    from app.services.generation.starter_questions import starter_questions
+
+    if not current_user.organization_id:
+        return StarterQuestions()
+    try:
+        return StarterQuestions(questions=await starter_questions(db, current_user.organization_id))
+    except Exception as exc:  # suggestions are optional; never break the chat screen
+        logger.warning(f"Starter questions unavailable: {type(exc).__name__}")
+        return StarterQuestions()
+
+
 @router.get("/chat/test", dependencies=[Depends(_require_debug_mode)])
 async def test_chat(current_user: User = Depends(get_current_admin_user)):
     """Test endpoint — development only."""

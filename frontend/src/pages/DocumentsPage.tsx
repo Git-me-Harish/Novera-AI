@@ -4,11 +4,12 @@ import api, { errorMessage, type Document } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import UploadModal from '../components/documents/UploadModal';
 import DocumentCard from '../components/documents/DocumentCard';
-import { Button, EmptyState, IconButton, Input, Modal, Notice, PageHeader, Select, Skeleton, Tabs } from '../ui';
+import { Button, EmptyState, IconButton, Input, Modal, Notice, PageHeader, Pagination, Select, Skeleton, Tabs } from '../ui';
 import { toast } from '../utils/toast';
 
 type StatusFilter = 'all' | 'completed' | 'processing' | 'failed';
 const POLL_MS = 4000;
+const PAGE_SIZE = 20;
 
 export default function DocumentsPage() {
   const { isAdmin } = useAuth();
@@ -21,6 +22,7 @@ export default function DocumentsPage() {
   const [uploading, setUploading] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<Document | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [page, setPage] = useState(1);
   const poll = useRef<number | null>(null);
 
   // One list for the whole organization; status/type/search filter locally so
@@ -31,8 +33,7 @@ export default function DocumentsPage() {
       setLoadError(null);
     }
     try {
-      const { documents: list } = await api.getDocuments({ limit: 500 });
-      setDocuments(list);
+      setDocuments(await api.listEveryDocument());
     } catch (error) {
       if (!silent) setLoadError(errorMessage(error, 'Could not load documents'));
     } finally {
@@ -72,6 +73,12 @@ export default function DocumentsPage() {
       return [d.filename, d.doc_type, d.department ?? ''].some((v) => v.toLowerCase().includes(q));
     });
   }, [documents, status, type, query]);
+
+  // A new filter starts from the first page; a shrinking list never leaves an empty page.
+  useEffect(() => setPage(1), [status, type, query]);
+  const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  const current = Math.min(page, pages);
+  const shown = visible.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
 
   const confirmDelete = async () => {
     if (!pendingDelete) return;
@@ -170,12 +177,23 @@ export default function DocumentsPage() {
               </div>
             )}
             <ul className="divide-y divide-border rounded-md border border-border bg-canvas" aria-live="polite">
-              {visible.map((doc) => (
+              {shown.map((doc) => (
                 <DocumentCard key={doc.id} document={doc} canManage={isAdmin} onDelete={setPendingDelete} />
               ))}
             </ul>
+            <Pagination
+              className="mt-4"
+              label="Document pages"
+              page={current}
+              pageSize={PAGE_SIZE}
+              total={visible.length}
+              onChange={(next) => {
+                setPage(next);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
             {filtered && (
-              <p className="mt-3 text-caption text-ink-muted">Showing {visible.length} of {documents.length}</p>
+              <p className="mt-3 text-caption text-ink-muted">{visible.length} of {documents.length} documents match</p>
             )}
           </>
         )}

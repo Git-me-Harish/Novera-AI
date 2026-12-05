@@ -48,7 +48,17 @@ test.describe('chat', () => {
     await answer.getByRole('button', { name: /^Source 2:/ }).first().click();
     const sources = page.getByRole('list', { name: 'Sources for this answer' });
     await expect(sources).toBeVisible();
-    await expect(sources.getByRole('listitem').nth(1)).toContainText('Field Officer Handbook.docx');
+    const second = sources.getByRole('listitem').nth(1);
+    await expect(second).toContainText('Field Officer Handbook');
+    await expect(second).not.toContainText('.docx');
+    // The cited source opens to its passage and a link to the document.
+    await expect(second).toContainText('A member absent twice in a row');
+    await expect(second.getByRole('link', { name: /Open document/ })).toHaveAttribute('href', '/documents/doc-handbook/edit');
+    // The other source stays compact until opened.
+    const first = sources.getByRole('listitem').nth(0);
+    await expect(first).not.toContainText('Joint liability group loans are sanctioned');
+    await first.getByRole('button').click();
+    await expect(first).toContainText('Joint liability group loans are sanctioned');
 
     await expect(page.getByRole('button', { name: /what happens if a member misses two meetings/i })).toBeVisible();
     expect(state.unhandled).toEqual([]);
@@ -93,10 +103,176 @@ test.describe('chat', () => {
     await expect(answer.getByText(/Checked against/)).toHaveCount(0);
   });
 
-  test('starter prompts come from the organization’s documents', async ({ page }) => {
+  test('an outage notice is an error with a retry, not an answer with sources', async ({ page }) => {
+    await mockApi(page, { chatReply: { answer: 'The assistant is temporarily unavailable. Please try again in a few minutes.', grounding: null, confidence: 'low', finishReason: 'provider_unavailable' } });
+    await page.goto('/chat');
+    await page.locator('#prompt').fill('What collateral do we need?');
+    await page.locator('#prompt').press('Enter');
+    const answer = page.getByRole('article', { name: 'Answer' });
+    await expect(answer.getByText('Something went wrong')).toBeVisible();
+    await expect(answer.getByRole('button', { name: /source|passage/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+  });
+
+  test('starter questions are written from the organization’s documents', async ({ page }) => {
     await mockApi(page);
     await page.goto('/chat');
-    await expect(page.getByRole('button', { name: /Lending Policy 2026/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Who approves a group loan above the branch limit/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Try asking' }).locator('..').getByRole('button')).toHaveCount(2);
+  });
+});
+
+test.describe('voice input', () => {
+  /** A stand-in for the browser's speech recognition that "hears" two phrases. */
+  const fakeRecognition = () => {
+    class FakeRecognition {
+      lang = '';
+      continuous = false;
+      interimResults = false;
+      onresult: ((event: unknown) => void) | null = null;
+      onerror: ((event: unknown) => void) | null = null;
+      onend: (() => void) | null = null;
+      start() {
+        const result = (transcript: string, isFinal: boolean) => Object.assign([{ transcript }], { isFinal });
+        setTimeout(() => this.onresult?.({ resultIndex: 0, results: [result('what documents are needed', false)] }), 50);
+        setTimeout(() => this.onresult?.({ resultIndex: 0, results: [result('what documents are needed for kyc', true)] }), 120);
+        (window as unknown as { __stopDictation: () => void }).__stopDictation = () => this.stop();
+      }
+      stop() {
+        setTimeout(() => this.onend?.(), 10);
+      }
+      abort() {
+        this.stop();
+      }
+    }
+    const w = window as unknown as { SpeechRecognition: unknown; webkitSpeechRecognition: unknown };
+    w.SpeechRecognition = FakeRecognition;
+    w.webkitSpeechRecognition = FakeRecognition;
+  };
+
+  test('dictates into the composer, tidies the words, and waits for the user to send', async ({ page }) => {
+    await page.addInitScript(fakeRecognition);
+    await mockApi(page);
+    await page.goto('/chat');
+    const prompt = page.locator('#prompt');
+    await prompt.fill('Quick one:');
+    await page.getByRole('button', { name: 'Voice input' }).click();
+    await expect(page.getByText(/Listening/)).toBeVisible();
+    await expect(prompt).toHaveValue('Quick one: What documents are needed for kyc');
+    await page.getByRole('button', { name: 'Stop voice input' }).click();
+    await expect(prompt).toHaveValue('Quick one: What documents are needed for kyc?');
+    await expect(page.getByRole('button', { name: 'Voice input' })).toHaveAttribute('aria-pressed', 'false');
+    // Nothing was sent on its own.
+    await expect(page.getByRole('article', { name: 'Answer' })).toHaveCount(0);
+  });
+
+  test('the microphone is hidden where the browser cannot transcribe', async ({ page }) => {
+    await page.addInitScript(() => {
+      delete (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition;
+      delete (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition;
+    });
+    await mockApi(page);
+    await page.goto('/chat');
+    await expect(page.locator('#prompt')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Voice input' })).toHaveCount(0);
+  });
+});
+
+test.describe('form controls', () => {
+  test('select: opens in the page style, works from the keyboard, and filters the audit log', async ({ page }) => {
+    const state = await mockApi(page);
+    await page.goto('/admin/audit');
+    const activity = page.getByRole('combobox', { name: 'Activity' });
+    await expect(activity).toHaveText(/All activity/);
+    await activity.click();
+    const list = page.getByRole('listbox', { name: 'Activity' });
+    await expect(list).toBeVisible();
+    await list.getByRole('option', { name: 'Documents' }).click();
+    await expect(list).toBeHidden();
+    await expect(activity).toHaveText(/Documents/);
+    await expect(activity).toBeFocused();
+
+    // Keyboard: open, move, choose; Escape closes without changing.
+    await activity.press('Enter');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(activity).toHaveText(/Chunk edits/);
+    await activity.press('Enter');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('listbox')).toHaveCount(0);
+    await expect(activity).toHaveText(/Chunk edits/);
+    expect(state.unhandled).toEqual([]);
+  });
+
+  test('date picker: calendar in the page style, keyboard, bounds and clear', async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/admin/audit');
+    const from = page.getByRole('button', { name: 'From' });
+    await expect(from).toHaveText(/Any time/);
+    await from.click();
+    const calendar = page.getByRole('dialog');
+    await expect(calendar).toBeVisible();
+    await expect(calendar.locator('[aria-current="date"]')).toBeFocused();
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Enter');
+    await expect(calendar).toBeHidden();
+    const yesterday = new Date(Date.now() - 86_400_000);
+    await expect(from).toContainText(String(yesterday.getDate()));
+
+    // "To" cannot be earlier than "From".
+    await page.getByRole('button', { name: 'To' }).click();
+    const dayBefore = new Date(yesterday.getTime() - 86_400_000);
+    const label = dayBefore.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).replace(',', '');
+    await expect(page.getByRole('dialog').getByRole('button', { name: label })).toBeDisabled();
+    await page.keyboard.press('Escape');
+
+    await page.getByRole('button', { name: 'Clear date' }).click();
+    await expect(from).toHaveText(/Any time/);
+  });
+
+  test('find models: the list opens in the page style and filters as you type', async ({ page }) => {
+    await mockApi(page);
+    await page.goto('/admin/ai');
+    await page.getByRole('radio', { name: /Choose a model/ }).click();
+    await page.getByRole('combobox', { name: 'Provider' }).click();
+    await page.getByRole('option', { name: 'Anthropic' }).click();
+    await page.getByRole('button', { name: 'Find models' }).click();
+    const list = page.getByRole('listbox', { name: /4 models from Anthropic/ });
+    await expect(list).toBeVisible();
+    const model = page.getByRole('combobox', { name: 'Model' });
+    await model.fill('opus');
+    await expect(list.getByRole('option')).toHaveCount(1);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(model).toHaveValue('claude-opus-5-5');
+    await expect(list).toBeHidden();
+  });
+
+  test('audit log shows 20 events a page', async ({ page }) => {
+    await mockApi(page, { auditEvents: 45 });
+    await page.goto('/admin/audit');
+    const pager = page.getByRole('navigation', { name: 'Audit log pages' });
+    await expect(pager).toContainText('1–20');
+    await expect(page.getByRole('main').locator('ol > li')).toHaveCount(20);
+    await pager.getByRole('button', { name: 'Next page' }).click();
+    await expect(pager).toContainText('21–40');
+    await pager.getByRole('button', { name: 'Next page' }).click();
+    await expect(pager).toContainText('41–45');
+    await expect(pager.getByRole('button', { name: 'Next page' })).toBeDisabled();
+    await pager.getByRole('button', { name: 'Previous page' }).click();
+    await expect(pager).toContainText('21–40');
+  });
+
+  test('chunks show 10 a page and search starts again from the first page', async ({ page }) => {
+    await mockApi(page, { chunkCount: 23 });
+    await page.goto('/documents/doc-policy/edit');
+    const pager = page.getByRole('navigation', { name: 'Chunk pages' });
+    await expect(pager).toContainText('1–10 of 23');
+    await pager.getByRole('button', { name: 'Page 3' }).or(pager.getByRole('button', { name: 'Next page' })).first().click();
+    await expect(pager).not.toContainText('1–10 of 23');
+    await page.getByRole('textbox', { name: 'Search chunks' }).fill('Section');
+    await expect(pager).toContainText('1–10 of');
   });
 });
 

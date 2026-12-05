@@ -1,54 +1,90 @@
-import { forwardRef } from 'react';
-import { ArrowUpRight, FileText } from 'lucide-react';
+import { forwardRef, useEffect, useState } from 'react';
+import { ArrowUpRight, ChevronDown } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { Source } from '../../services/api';
 import { cn } from '../../ui';
 
+/** "Module_3_Operational_Processes.pdf" → name "Module 3 Operational Processes", kind "PDF". */
+export function describeDocument(filename: string): { name: string; kind: string | null } {
+  const match = /\.([a-z0-9]{2,5})$/i.exec(filename);
+  const base = match ? filename.slice(0, -match[0].length) : filename;
+  const name = base.replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim() || filename;
+  return { name, kind: match ? match[1].toUpperCase() : null };
+}
+
+/** The last, most specific part of a "Chapter › Section" trail. */
+function shortSection(section: string | null): string | null {
+  if (!section) return null;
+  const parts = section.split(/\s*[›>]\s*/).filter(Boolean);
+  return parts[parts.length - 1] ?? null;
+}
+
 /**
- * A retrieved passage the answer relied on. Numbered exactly as the answer
- * cites it, so "[2]" and card 2 are the same evidence.
+ * One passage the answer relied on, numbered exactly as the answer cites it
+ * so "[2]" and source 2 are the same evidence. Compact by default (document,
+ * page, section); opening it shows the passage and a link to the document.
  */
 export const SourceCard = forwardRef<HTMLLIElement, {
   source: Source;
   number: number;
-  cited: boolean;
   active?: boolean;
   canOpen?: boolean;
-}>(function SourceCard({ source, number, cited, active, canOpen }, ref) {
-  const location = [source.page ? `p. ${source.page}` : null, source.section].filter(Boolean).join(' · ');
+  index?: number;
+}>(function SourceCard({ source, number, active, canOpen, index = 0 }, ref) {
+  const [expanded, setOpen] = useState(false);
+  // A citation chip in the answer opens its source.
+  useEffect(() => {
+    if (active) setOpen(true);
+  }, [active]);
+  const { name, kind } = describeDocument(source.document);
+  const section = shortSection(source.section);
+  const detailsId = `source-details-${source.chunk_id}-${number}`;
+
   return (
     <li
       ref={ref}
       id={`source-${source.chunk_id}`}
-      className={cn('flex flex-col rounded-md border bg-canvas p-4 transition-colors', active ? 'border-ink' : 'border-border')}
+      className={cn(
+        'animate-rise-in overflow-hidden rounded-md border bg-canvas transition-colors [animation-fill-mode:both]',
+        active ? 'border-ink' : 'border-border',
+      )}
+      style={{ animationDelay: `${Math.min(index, 6) * 60}ms` }}
     >
-      <div className="flex items-center gap-2.5">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={expanded}
+        aria-controls={detailsId}
+        className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-surface"
+      >
         <span
           className={cn(
-            'flex h-6 min-w-6 items-center justify-center rounded-xs px-1 font-mono text-micro',
+            'flex h-5 min-w-5 shrink-0 items-center justify-center rounded-xs px-1 font-mono text-micro',
             active ? 'bg-primary text-primary-on' : 'bg-surface-strong text-ink',
           )}
-          aria-hidden
+          aria-label={`Source ${number}`}
         >
           {number}
         </span>
-        <p className="min-w-0 flex-1 truncate text-caption font-medium text-ink" title={source.document}>
-          <FileText className="mr-1.5 inline h-3.5 w-3.5 -translate-y-px text-ink-muted" aria-hidden />
-          {source.document}
-        </p>
-      </div>
-      {location && <p className="mono-label mt-2 truncate">{location}</p>}
-      {source.excerpt && (
-        <blockquote className="mt-2 line-clamp-5 border-l-2 border-border pl-3 text-caption text-ink-muted">
-          {source.excerpt}
-        </blockquote>
-      )}
-      {(!cited || (canOpen && source.document_id)) && (
-        <div className="mt-auto flex items-center justify-between gap-3 pt-3 text-caption">
-          {!cited ? <span className="text-ink-muted">Retrieved, not cited</span> : <span />}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-caption font-medium text-ink" title={source.document}>{name}</span>
+          {section && <span className="block truncate text-micro text-ink-muted" title={source.section ?? undefined}>{section}</span>}
+        </span>
+        {source.page != null && <span className="shrink-0 font-mono text-micro text-ink-muted">p. {source.page}</span>}
+        <ChevronDown className={cn('h-3.5 w-3.5 shrink-0 text-ink-muted transition-transform', expanded && 'rotate-180')} aria-hidden />
+      </button>
+
+      {expanded && (
+        <div id={detailsId} className="animate-fade-in border-t border-border px-3 pb-3 pt-2.5">
+          {source.excerpt && <p className="line-clamp-4 text-caption text-ink-muted">{source.excerpt}</p>}
           {canOpen && source.document_id && (
-            <Link to={`/documents/${source.document_id}/edit`} className="inline-flex items-center gap-1 font-medium text-ink underline-offset-4 hover:underline">
-              Open document <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
+            <Link
+              to={`/documents/${source.document_id}/edit`}
+              className="mt-2.5 inline-flex h-7 max-w-full items-center gap-1.5 rounded-pill bg-surface px-2.5 text-micro font-medium text-ink transition-colors hover:bg-surface-strong"
+            >
+              {kind && <span className="rounded-xs bg-ink px-1 font-mono text-micro text-canvas">{kind}</span>}
+              <span className="truncate">Open document</span>
+              <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden />
             </Link>
           )}
         </div>

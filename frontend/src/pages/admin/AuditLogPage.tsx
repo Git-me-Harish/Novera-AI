@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollText } from 'lucide-react';
 import { format } from 'date-fns';
 import api, { errorMessage, type AuditEvent } from '../../services/api';
-import { Badge, Button, EmptyState, Field, Input, Notice, PageHeader, Select, Skeleton, type BadgeTone } from '../../ui';
+import { Badge, Button, DatePicker, EmptyState, Field, Notice, PageHeader, Pagination, Select, Skeleton, cn, type BadgeTone } from '../../ui';
 
 /** Mirrors app.services.tenancy.audit.Action. Unknown actions show raw. */
 const ACTIONS: Record<string, string> = {
@@ -57,6 +57,8 @@ const CATEGORIES = [
 const OUTCOME_TONE: Record<AuditEvent['outcome'], BadgeTone> = { success: 'neutral', failure: 'error', denied: 'warning' };
 
 /** `yyyy-mm-dd` from a date input → ISO bound for the whole local day. */
+const PAGE_SIZE = 20;
+
 const dayBound = (day: string, end: boolean) => (day ? new Date(`${day}T${end ? '23:59:59.999' : '00:00:00'}`).toISOString() : undefined);
 
 function Row({ event }: { event: AuditEvent }) {
@@ -113,30 +115,40 @@ export default function AuditLogPage() {
   const [since, setSince] = useState('');
   const [until, setUntil] = useState('');
   const [items, setItems] = useState<AuditEvent[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
+  // The cursor that opens each page visited so far (page 1 has none), so
+  // Previous returns to exactly the rows shown before.
+  const [cursors, setCursors] = useState<(string | null)[]>([null]);
+  const [page, setPage] = useState(1);
+  const [next, setNext] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const top = useRef<HTMLDivElement>(null);
   const seq = useRef(0);
 
-  const query = useCallback((next?: string | null) => api.getAuditLog({
+  const query = useCallback((cursor?: string | null) => api.getAuditLog({
     action: category || undefined,
     outcome: outcome || undefined,
     since: dayBound(since, false),
     until: dayBound(until, true),
-    limit: 50,
-    cursor: next,
+    limit: PAGE_SIZE,
+    cursor,
   }), [category, outcome, since, until]);
 
-  const load = useCallback(async () => {
+  const show = useCallback(async (target: number, cursor: string | null) => {
     const mine = ++seq.current;
     setLoading(true);
     setError(null);
     try {
-      const page = await query();
+      const result = await query(cursor);
       if (mine !== seq.current) return;
-      setItems(page.items);
-      setCursor(page.next_cursor);
+      setItems(result.items);
+      setNext(result.next_cursor);
+      setPage(target);
+      setCursors((known) => {
+        const list = known.slice(0, target);
+        list[target - 1] = cursor;
+        return list;
+      });
     } catch (err) {
       if (mine === seq.current) setError(errorMessage(err, 'Could not load the audit log'));
     } finally {
@@ -144,19 +156,14 @@ export default function AuditLogPage() {
     }
   }, [query]);
 
+  const load = useCallback(() => show(1, null), [show]);
   useEffect(() => { load(); }, [load]);
 
-  const more = async () => {
-    setLoadingMore(true);
-    try {
-      const page = await query(cursor);
-      setItems((prev) => [...prev, ...page.items]);
-      setCursor(page.next_cursor);
-    } catch (err) {
-      setError(errorMessage(err, 'Could not load more events'));
-    } finally {
-      setLoadingMore(false);
-    }
+  const go = (target: number) => {
+    const cursor = target > page ? next : cursors[target - 1] ?? null;
+    if (target > page && !next) return;
+    show(target, cursor);
+    top.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const filtered = Boolean(category || outcome || since || until);
@@ -184,10 +191,10 @@ export default function AuditLogPage() {
           </Select>
         </Field>
         <Field label="From">
-          <Input type="date" value={since} max={until || undefined} onChange={(e) => setSince(e.target.value)} />
+          <DatePicker value={since} max={until || undefined} onChange={setSince} placeholder="Any time" />
         </Field>
         <Field label="To">
-          <Input type="date" value={until} min={since || undefined} onChange={(e) => setUntil(e.target.value)} />
+          <DatePicker value={until} min={since || undefined} onChange={setUntil} placeholder="Today" />
         </Field>
       </div>
       {filtered && (
@@ -197,8 +204,8 @@ export default function AuditLogPage() {
         </button>
       )}
 
-      <div className="mt-6">
-        {loading ? (
+      <div ref={top} className="mt-6 scroll-mt-6">
+        {loading && items.length === 0 ? (
           <div className="space-y-2">{[0, 1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-12" />)}</div>
         ) : error && items.length === 0 ? (
           <Notice tone="error" action={<Button size="sm" variant="outline" onClick={load}>Try again</Button>}>{error}</Notice>
@@ -208,15 +215,19 @@ export default function AuditLogPage() {
           </EmptyState>
         ) : (
           <>
-            <ol className="divide-y divide-border rounded-md border border-border bg-canvas">
+            <ol className={cn('divide-y divide-border rounded-md border border-border bg-canvas transition-opacity', loading && 'opacity-50')} aria-busy={loading}>
               {items.map((event) => <Row key={event.id} event={event} />)}
             </ol>
             {error && <div className="mt-4"><Notice tone="error">{error}</Notice></div>}
-            {cursor && (
-              <div className="mt-6 flex justify-center">
-                <Button variant="outline" loading={loadingMore} onClick={more}>Load older events</Button>
-              </div>
-            )}
+            <Pagination
+              className="mt-4"
+              label="Audit log pages"
+              page={page}
+              pageSize={PAGE_SIZE}
+              hasMore={Boolean(next)}
+              count={items.length}
+              onChange={go}
+            />
           </>
         )}
       </div>

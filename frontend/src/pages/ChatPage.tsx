@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -18,6 +18,7 @@ import api, { errorMessage, type ChatMessage, type ChatResponse, type Document }
 import MessageBubble from '../components/chat/MessageBubble';
 import { PromptBar, type PromptBarHandle } from '../components/chat/PromptBar';
 import AnalyticsModal from '../components/chat/AnalyticsModal';
+import { LiveOrb } from '../components/brand/LiveOrb';
 import SelectiveExportModal from '../components/chat/SelectiveExportModal';
 import { useConversation } from '../contexts/ConversationContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -56,6 +57,7 @@ export default function ChatPage() {
   const [loadingConversation, setLoadingConversation] = useState(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [documents, setDocuments] = useState<Document[] | null>(null);
+  const [starters, setStarters] = useState<string[] | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -117,12 +119,20 @@ export default function ChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversationId]);
 
-  // Starter prompts come from this organization's own documents.
+  // Starter questions are written from passages of this organization's own
+  // documents; the document list decides between them and the upload prompt.
   useEffect(() => {
     if (conversationId || documents) return;
-    api.getDocuments({ limit: 6, status: 'completed' })
-      .then((result) => setDocuments(result.documents))
-      .catch(() => setDocuments([]));
+    api.getDocuments({ limit: 1, status: 'completed' })
+      .then((result) => {
+        setDocuments(result.documents);
+        if (result.documents.length === 0) return setStarters([]);
+        return api.getStarterQuestions().then(setStarters);
+      })
+      .catch(() => {
+        setDocuments((current) => current ?? []);
+        setStarters([]);
+      });
   }, [conversationId, documents]);
 
   useEffect(() => {
@@ -172,10 +182,13 @@ export default function ChatPage() {
             confidence: response.confidence,
             citations: response.citations,
             grounding: response.grounding ?? null,
+            finish_reason: response.metadata?.finish_reason ?? null,
           },
         },
       ]);
-      setSuggestions(response.suggestions ?? []);
+      // An outage notice offers a retry instead of follow-up questions.
+      if (response.metadata?.finish_reason === 'provider_unavailable') setFailedQuery(query);
+      else setSuggestions(response.suggestions ?? []);
       refreshRecent();
       // The generated title arrives a few seconds later.
       if (!startedFor) window.setTimeout(refreshRecent, 4000);
@@ -245,14 +258,6 @@ export default function ChatPage() {
     }
   };
 
-  const starters = useMemo(() => {
-    const docs = (documents ?? []).slice(0, 4);
-    return docs.map((doc) => {
-      const name = doc.filename.replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ');
-      return { name, kind: doc.doc_type, prompt: `Summarize the key points of “${name}”` };
-    });
-  }, [documents]);
-
   const lastIsAnswer = messages.length > 0 && messages[messages.length - 1].role === 'assistant';
 
   return (
@@ -321,13 +326,16 @@ export default function ChatPage() {
           ) : messages.length === 0 ? (
             <section className="pt-[6vh] lg:pt-[10vh]">
               <MonoLabel>{brand.appName}</MonoLabel>
-              <h1 className="mt-4 font-display text-display-md text-ink text-balance">What would you like to know?</h1>
+              <div className="mt-4 flex items-center justify-between gap-6">
+                <h1 className="font-display text-display-md text-ink text-balance">What would you like to know?</h1>
+                <LiveOrb size={128} className="hidden sm:block" />
+              </div>
               <p className="mt-4 max-w-xl text-body-lg text-ink-muted text-pretty">
                 Answers come from your organization's documents, and every claim links to the passage it relies on.
               </p>
-              {documents === null ? (
-                <div className="mt-10 grid gap-3 sm:grid-cols-2">
-                  {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24 rounded-md" />)}
+              {documents === null || (documents.length > 0 && starters === null) ? (
+                <div className="mt-10 grid gap-3 sm:grid-cols-2" aria-label="Loading suggestions">
+                  {[0, 1].map((i) => <Skeleton key={i} className="h-24 rounded-md" />)}
                 </div>
               ) : documents.length === 0 ? (
                 <div className="mt-10 rounded-lg bg-surface p-6 sm:p-8">
@@ -343,24 +351,19 @@ export default function ChatPage() {
                   )}
                 </div>
               ) : (
-                starters.length > 0 && (
+                (starters?.length ?? 0) > 0 && (
                   <div className="mt-10">
-                    <MonoLabel as="h2" className="mb-3">Start with one of your documents</MonoLabel>
+                    <MonoLabel as="h2" className="mb-3">Try asking</MonoLabel>
                     <ul className="grid gap-3 sm:grid-cols-2">
-                      {starters.map((starter) => (
-                        <li key={starter.prompt}>
+                      {starters!.map((question) => (
+                        <li key={question}>
                           <button
                             type="button"
-                            onClick={() => send(starter.prompt)}
-                            className="group flex h-full w-full flex-col justify-between gap-4 rounded-md bg-surface p-4 text-left transition-colors hover:bg-surface-strong sm:p-5"
+                            onClick={() => send(question)}
+                            className="group flex h-full w-full items-end justify-between gap-4 rounded-md bg-surface p-4 text-left transition-colors hover:bg-surface-strong sm:p-5"
                           >
-                            <span className="text-caption text-ink">
-                              Summarize the key points of <span className="font-medium">{starter.name}</span>
-                            </span>
-                            <span className="flex items-center justify-between">
-                              <span className="mono-label">{starter.kind || 'Document'}</span>
-                              <ArrowRight className="h-4 w-4 text-ink-muted transition-transform group-hover:translate-x-0.5 group-hover:text-ink" aria-hidden />
-                            </span>
+                            <span className="text-body text-ink text-pretty">{question}</span>
+                            <ArrowRight className="mb-1 h-4 w-4 shrink-0 text-ink-muted transition-transform group-hover:translate-x-0.5 group-hover:text-ink" aria-hidden />
                           </button>
                         </li>
                       ))}

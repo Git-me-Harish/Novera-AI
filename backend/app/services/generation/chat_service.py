@@ -514,6 +514,7 @@ class ChatService:
                 "model": (generation_result or {}).get("model"),
                 "cache_hit": (generation_result or {}).get("cache_hit", False),
                 "grounding": (generation_result or {}).get("grounding"),
+                "finish_reason": (generation_result or {}).get("finish_reason"),
                 "searched_documents": should_search,
                 "retrieval_metadata": retrieval_metadata,
                 "context_summary": conv_context.get_context_summary(),
