@@ -49,9 +49,11 @@ export default function CommandPalette({ isOpen, onClose }: { isOpen: boolean; o
     setQuery('');
     setActive(0);
     window.setTimeout(() => input.current?.focus(), 0);
-    api.getDocuments({ limit: 100 }).then((r) => setDocuments(r.documents)).catch(() => setDocuments([]));
+    // The document library is for administrators; members search chats only.
+    if (isAdmin) api.getDocuments({ limit: 100 }).then((r) => setDocuments(r.documents)).catch(() => setDocuments([]));
+    else setDocuments([]);
     return () => opener.current?.focus?.();
-  }, [isOpen]);
+  }, [isOpen, isAdmin]);
 
   // Server-side conversation search, debounced; ignores stale responses.
   useEffect(() => {
@@ -78,7 +80,7 @@ export default function CommandPalette({ isOpen, onClose }: { isOpen: boolean; o
     const actions: Command[] = [
       { id: 'new', group: 'Actions' as const, label: 'New chat', icon: <Plus className="h-4 w-4" />, run: go('/chat') },
       { id: 'convs', group: 'Actions' as const, label: 'All conversations', icon: <History className="h-4 w-4" />, run: go('/conversations') },
-      { id: 'docs', group: 'Actions' as const, label: 'Documents', icon: <FileText className="h-4 w-4" />, run: go('/documents') },
+      ...(isAdmin ? [{ id: 'docs', group: 'Actions' as const, label: 'Documents', icon: <FileText className="h-4 w-4" />, run: go('/documents') }] : []),
       { id: 'profile', group: 'Actions' as const, label: 'Profile & security', icon: <User className="h-4 w-4" />, run: go('/profile') },
       ...(isAdmin
         ? [

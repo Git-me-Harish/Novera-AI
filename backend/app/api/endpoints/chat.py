@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response, StreamingResponse
 from loguru import logger
 from pydantic import BaseModel, Field
@@ -23,6 +23,7 @@ from app.models.document import Document
 from app.models.user import User
 from app.services.ai.pricing import estimate_cost
 from app.services.generation.chat_service import ConversationAccessError, chat_service
+from app.services.generation.visibility import member_response, member_stream_event, sees_sources
 from app.api.endpoints.conversations import load_conversation_dict
 
 router = APIRouter()
@@ -198,7 +199,8 @@ async def chat(
 
     if request.stream:
         return StreamingResponse(
-            _stream_chat(request, db, user_id, current_user.organization_id),
+            _stream_chat(request, db, user_id, current_user.organization_id,
+                         members_view=not sees_sources(current_user)),
             media_type="text/event-stream",
         )
 
@@ -216,6 +218,9 @@ async def chat(
 
         if result.get("error"):
             raise HTTPException(status_code=400, detail=result["error"])
+        if not sees_sources(current_user):
+            # Members get the answer without the documents behind it.
+            result = member_response(result)
 
         sources = []
         for src in result.get("sources", []):
@@ -253,7 +258,8 @@ async def chat(
         raise HTTPException(status_code=500, detail="Chat processing failed")
 
 
-async def _stream_chat(request: ChatRequest, db: AsyncSession, user_id: str, organization_id):
+async def _stream_chat(request: ChatRequest, db: AsyncSession, user_id: str, organization_id,
+                       *, members_view: bool = False):
     try:
         result_stream = await chat_service.chat(
             query=request.query,
@@ -266,6 +272,8 @@ async def _stream_chat(request: ChatRequest, db: AsyncSession, user_id: str, org
             stream=True,
         )
         async for chunk in result_stream:
+            if members_view:
+                chunk = member_stream_event(chunk)
             yield f"data: {json.dumps(chunk)}\n\n"
         yield "data: [DONE]\n\n"
     except ConversationAccessError:
@@ -274,6 +282,112 @@ async def _stream_chat(request: ChatRequest, db: AsyncSession, user_id: str, org
         # Internal errors (SQL, provider messages) must not reach the client.
         logger.error(f"Streaming error: {e}", exc_info=True)
         yield f"data: {json.dumps({'type': 'error', 'error': 'Chat processing failed'})}\n\n"
+
+
+class StarterQuestions(BaseModel):
+    questions: List[str] = []
+    # Whether the organization has any searchable document. Members cannot
+    # list documents, so the empty chat screen learns it here.
+    has_documents: bool = False
+
+
+@router.get("/chat/starters", response_model=StarterQuestions)
+async def chat_starters(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Two starter questions written from this organization's documents."""
+    from app.services.generation.starter_questions import starter_questions
+
+    if not current_user.organization_id:
+        return StarterQuestions()
+    has_documents = bool((await db.execute(
+        select(Document.id).where(
+            Document.organization_id == current_user.organization_id,
+            Document.status == "completed",
+        ).limit(1)
+    )).scalar_one_or_none())
+    if not has_documents:
+        return StarterQuestions()
+    try:
+        questions = await starter_questions(db, current_user.organization_id)
+    except Exception as exc:  # suggestions are optional; never break the chat screen
+        logger.warning(f"Starter questions unavailable: {type(exc).__name__}")
+        questions = []
+    return StarterQuestions(questions=questions, has_documents=True)
+
+
+class FollowUps(BaseModel):
+    questions: List[str] = []
+
+
+@router.get("/chat/conversations/{conversation_id}/follow-ups", response_model=FollowUps)
+async def conversation_follow_ups(
+    conversation_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Up to two follow-up questions for the latest answer (asked for after it is shown)."""
+    from app.api.endpoints.conversations import _owned
+    from app.services.generation.follow_ups import follow_ups_for_conversation
+
+    conversation = await _owned(db, conversation_id, current_user)
+    try:
+        return FollowUps(questions=await follow_ups_for_conversation(db, conversation))
+    except Exception as exc:  # optional: never surface as an error
+        logger.warning(f"Follow-up questions unavailable: {type(exc).__name__}")
+        await db.rollback()
+        return FollowUps()
+
+
+class Transcript(BaseModel):
+    text: str
+
+
+TRANSCRIBE_PER_MINUTE = 12
+
+
+@router.post("/chat/transcribe", response_model=Transcript)
+async def transcribe_question(
+    audio: UploadFile = File(...),
+    language: Optional[str] = Form(None, max_length=16),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Transcribe a dictated question when the browser cannot (voice input fallback).
+
+    The audio is held in memory for the call only; it is never stored or logged.
+    """
+    from app.core.redis_manager import redis_manager
+    from app.services.ai.registry import ProviderNotConfigured, chat_chain_for
+    from app.services.ai.transcription import (
+        AUDIO_TYPES, MAX_AUDIO_BYTES, TranscriptionUnavailable, transcribe,
+    )
+
+    if not current_user.organization_id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "User is not assigned to an organization")
+    mime = (audio.content_type or "").split(";")[0].strip().lower()
+    if mime not in AUDIO_TYPES:
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Unsupported audio format")
+    data = await audio.read(MAX_AUDIO_BYTES + 1)
+    if len(data) > MAX_AUDIO_BYTES:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Recording is too long")
+    if len(data) < 1000:
+        return Transcript(text="")
+    try:
+        if await redis_manager.increment(f"transcribe:{current_user.id}", ttl=60) > TRANSCRIBE_PER_MINUTE:
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many voice requests. Try again in a minute.")
+    except HTTPException:
+        raise
+    except Exception:  # the limiter is a guard, not a dependency
+        pass
+    try:
+        chain = await chat_chain_for(db, current_user.organization_id)
+        text = await transcribe(data, "audio/wav" if mime in {"audio/x-wav", "audio/wave"} else mime,
+                                chain.clients, language=language)
+    except (TranscriptionUnavailable, ProviderNotConfigured):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Voice input is not available right now")
+    return Transcript(text=text)
 
 
 @router.get("/chat/test", dependencies=[Depends(_require_debug_mode)])

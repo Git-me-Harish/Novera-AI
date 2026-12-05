@@ -15,7 +15,7 @@ from loguru import logger
 
 from app.db.session import get_db
 from app.models.user import User
-from app.api.dependencies.auth import get_current_active_user, get_current_admin_user
+from app.api.dependencies.auth import get_current_admin_user
 from app.services.document_editing.chunk_editor import chunk_editor_service
 from app.services.document_editing.document_viewer import document_viewer_service
 from app.services.generation.title_generator import title_generator
@@ -153,7 +153,7 @@ class DocumentEditStatsResponse(BaseModel):
 async def get_document_info(
     document_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_admin_user)
 ):
     """
     Get document information including preview capabilities.
@@ -237,7 +237,7 @@ async def update_document_metadata(
 async def get_document_chunks(
     document_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_admin_user)
 ):
     """
     Get all chunks for a document.
@@ -264,7 +264,7 @@ async def get_text_preview(
     document_id: UUID,
     max_chars: int = 5000,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_admin_user)
 ):
     """
     Get text preview for text-based documents.
@@ -290,7 +290,7 @@ async def get_text_preview(
 async def download_document(
     document_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_admin_user)
 ):
     """
     Download the original document file.
@@ -436,7 +436,7 @@ async def get_chunk_history(
     chunk_id: UUID,
     limit: int = 10,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_admin_user)
 ):
     """
     Get edit history for a chunk.
@@ -456,7 +456,7 @@ async def get_chunk_history(
 async def get_document_edit_stats(
     document_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_admin_user)
 ):
     """
     Get editing statistics for a document.

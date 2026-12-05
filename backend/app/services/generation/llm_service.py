@@ -36,7 +36,6 @@ _CACHE_PREFIX = "llm_cache:"
 
 _ANSWER_TIMEOUT = settings.llm_answer_timeout_seconds
 _ATTEMPT_TIMEOUT = settings.llm_attempt_timeout_seconds
-_SUGGESTIONS_TIMEOUT = 8.0
 _SUMMARY_TIMEOUT = 20.0
 _CONVERSATIONAL_TIMEOUT = 15.0
 _BILLING_COOLDOWN_SECONDS = 60.0
@@ -264,7 +263,8 @@ class LLMService:
         is_conversational: bool = False,
         chain: Optional[ChatChain] = None,
     ) -> dict[str, Any]:
-        recent_history = (conversation_history or [])[-4:]  # last 2 turns
+        turns = settings.conversation_prompt_turns
+        recent_history = (conversation_history or [])[-turns * 2:] if turns else []
         system_instruction = self._get_context_aware_system_instruction(conversation_context)
 
         if is_conversational:
@@ -383,16 +383,6 @@ class LLMService:
             "confidence": "high",
             "usage": result.usage.as_dict(),
         }
-
-    async def generate_follow_up_suggestions(self, prompt: str) -> list[str]:
-        """Short follow-up questions on the utility model; never blocks a response."""
-        result = await self.complete(
-            prompt, chain=utility_chain(), temperature=0.7, max_tokens=300,
-            timeout=_SUGGESTIONS_TIMEOUT,
-        )
-        if result is None or result.text is None:
-            return []
-        return [line.strip() for line in result.text.split("\n") if len(line.strip()) > 10]
 
     async def summarize_document(
         self, document_content: str, document_title: str, max_length: int = 500

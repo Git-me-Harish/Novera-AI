@@ -36,12 +36,14 @@ interface NavEntry {
   label: string;
   icon: ReactNode;
   end?: boolean;
+  /** Administrators only (members use chat and their own history). */
+  adminOnly?: boolean;
 }
 
 const WORKSPACE_NAV: NavEntry[] = [
   { to: '/chat', label: 'Chat', icon: <MessageSquare className="h-[18px] w-[18px]" /> },
   { to: '/conversations', label: 'Conversations', icon: <History className="h-[18px] w-[18px]" /> },
-  { to: '/documents', label: 'Documents', icon: <FileText className="h-[18px] w-[18px]" /> },
+  { to: '/documents', label: 'Documents', icon: <FileText className="h-[18px] w-[18px]" />, adminOnly: true },
 ];
 
 const ADMIN_NAV: NavEntry[] = [
@@ -213,7 +215,7 @@ function Sidebar({ collapsed, onToggleCollapsed, onClose, onSearch }: {
 
       <nav className={cn('min-h-0 flex-1 overflow-y-auto pb-4', collapsed ? 'px-3' : 'px-3')} aria-label="Sections">
         <NavGroup label="Workspace" collapsed={collapsed}>
-          {WORKSPACE_NAV.map((entry) => <NavItem key={entry.to} entry={entry} collapsed={collapsed} />)}
+          {WORKSPACE_NAV.filter((entry) => isAdmin || !entry.adminOnly).map((entry) => <NavItem key={entry.to} entry={entry} collapsed={collapsed} />)}
         </NavGroup>
 
         {!collapsed && pinned.length > 0 && (

@@ -19,6 +19,7 @@ from app.core.config import settings
 from app.db.session import get_db
 from app.models.conversation import TITLE_MAX_LENGTH
 from app.models.user import User
+from app.services.generation.visibility import for_viewer
 from app.services.generation.context_manager import context_manager
 from app.services.generation.conversation_manager import (
     HIGHLIGHT_END,
@@ -82,7 +83,7 @@ async def load_conversation_dict(
         "user_id": str(conversation.user_id),
         "metadata": conversation.conversation_metadata or {},
         "context": conversation.context or {},
-        "messages": [message_dict(m) for m in messages],
+        "messages": [for_viewer(user, message_dict(m)) for m in messages],
     }
 
 
@@ -157,7 +158,7 @@ async def get_conversation(
         "user_id": str(conversation.user_id),
         "metadata": conversation.conversation_metadata or {},
         "context": conversation.context or {},
-        "messages": [message_dict(m) for m in messages],
+        "messages": [for_viewer(user, message_dict(m)) for m in messages],
         "has_more_before": has_more,
     }
 

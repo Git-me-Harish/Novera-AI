@@ -243,6 +243,10 @@ export interface ChatMessage {
     error?: boolean;
     reformulated_query?: string;
     grounding?: Grounding | null;
+    /** Why generation ended; "provider_unavailable" marks an outage notice. */
+    finish_reason?: string | null;
+    /** Follow-up questions already written for this answer. */
+    follow_ups?: string[];
   };
 }
 
@@ -289,6 +293,7 @@ export interface ChatResponse {
   grounding?: Grounding | null;
   metadata: {
     chunks_used?: number;
+    finish_reason?: string | null;
     tokens?: any;
     searched_documents?: boolean;
     retrieval_metadata?: any;
@@ -579,6 +584,31 @@ class APIService {
     return response.data;
   }
 
+  /** Starter questions written from the organization's own documents. */
+  /** Up to two follow-up questions for the latest answer in a conversation. */
+  async getFollowUps(conversationId: string): Promise<string[]> {
+    const response = await client.get<{ questions?: string[] }>(`/chat/conversations/${conversationId}/follow-ups`);
+    return response.data.questions ?? [];
+  }
+
+  /** Transcribes a recorded question (voice input when the browser cannot). */
+  async transcribeSpeech(audio: Blob, language?: string): Promise<string> {
+    const form = new FormData();
+    form.append('audio', audio, 'question.wav');
+    if (language) form.append('language', language.slice(0, 16));
+    const response = await client.post<{ text: string }>('/chat/transcribe', form, {
+      timeout: 45_000,
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return response.data.text ?? '';
+  }
+
+  /** Starter questions, and whether the organization has any searchable document. */
+  async getStarterQuestions(): Promise<{ questions: string[]; has_documents: boolean }> {
+    const response = await client.get<{ questions?: string[]; has_documents?: boolean }>('/chat/starters');
+    return { questions: response.data.questions ?? [], has_documents: Boolean(response.data.has_documents) };
+  }
+
   async getConversationAnalytics(conversationId: string): Promise<any> {
     const response = await client.get(`/chat/conversations/${conversationId}/analytics`);
     return response.data;
@@ -640,6 +670,21 @@ class APIService {
   }): Promise<{ total: number; documents: Document[] }> {
     const response = await client.get('/documents', { params });
     return response.data;
+  }
+
+  /**
+   * Every document the user can see, fetched in pages of 100 (the API's
+   * maximum page size) and capped so a very large library cannot stall the page.
+   */
+  async listEveryDocument(maxDocuments = 5000): Promise<Document[]> {
+    const pageSize = 100;
+    const all: Document[] = [];
+    for (let skip = 0; skip < maxDocuments; skip += pageSize) {
+      const { total, documents } = await this.getDocuments({ skip, limit: pageSize });
+      all.push(...documents);
+      if (documents.length < pageSize || all.length >= total) break;
+    }
+    return all;
   }
 
   async getDocumentStatus(documentId: string): Promise<any> {

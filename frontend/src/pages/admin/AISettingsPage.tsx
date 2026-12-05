@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { AlertCircle, CheckCircle2, ListRestart, PlugZap, RotateCcw } from 'lucide-react';
 import api, {
   errorMessage,
@@ -10,7 +10,7 @@ import api, {
   type ProbeFailure,
 } from '../../services/api';
 import { PasswordInput } from '../../components/auth/PasswordInput';
-import { Badge, Button, Card, Field, Input, Modal, Notice, PageHeader, SectionHeader, Select, Skeleton, cn } from '../../ui';
+import { Badge, Button, Card, Combobox, Field, Input, Modal, Notice, PageHeader, SectionHeader, Select, Skeleton, cn, type ComboboxHandle } from '../../ui';
 import { toast } from '../../utils/toast';
 
 const FAILURE: Record<ProbeFailure, string> = {
@@ -31,7 +31,12 @@ const chainLabel = (label: string, providers: AIProvider[]) => {
 type Mode = 'platform' | 'custom';
 
 export default function AISettingsPage() {
-  const modelsListId = useId();
+  const modelField = useRef<ComboboxHandle>(null);
+  // Bumped when a model list arrives; the list opens once it has rendered.
+  const [revealModels, setRevealModels] = useState(0);
+  useEffect(() => {
+    if (revealModels) modelField.current?.open();
+  }, [revealModels]);
   const [providers, setProviders] = useState<AIProvider[]>([]);
   const [current, setCurrent] = useState<AISettings | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -118,8 +123,8 @@ export default function AISettingsPage() {
       const result = await api.listProviderModels(probe());
       if (!result.ok) toast.error(result.reason ? FAILURE[result.reason] : 'Could not list models');
       else if (!result.models.length) toast.info('This provider does not publish a model list. Type the model name.');
-      else toast.success(`${result.models.length} models available`);
       setAvailable(result.models);
+      if (result.ok && result.models.length) setRevealModels((n) => n + 1);
     } catch (err) {
       toast.error(errorMessage(err, 'Could not list models'));
     } finally {
@@ -276,9 +281,9 @@ export default function AISettingsPage() {
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
                       <Field label="Model" error={problems.model} className="flex-1"
                         hint={available.length ? `${available.length} models found. Start typing to filter.` : 'The exact model id, as the provider names it.'}>
-                        <Input value={model} onChange={(e) => setModel(e.target.value)} list={modelsListId} autoComplete="off" spellCheck={false} />
+                        <Combobox ref={modelField} value={model} onValueChange={setModel} options={available} mono
+                          listLabel={`${available.length} model${available.length === 1 ? '' : 's'} from ${info?.label ?? 'the provider'}`} spellCheck={false} />
                       </Field>
-                      <datalist id={modelsListId}>{available.map((m) => <option key={m} value={m} />)}</datalist>
                       <Button variant="outline" className="sm:mt-7" leading={<ListRestart className="h-4 w-4" />} loading={listing} onClick={discover}>
                         Find models
                       </Button>

@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from loguru import logger
 
 from app.db.session import get_db
-from app.api.dependencies.auth import get_current_active_user
+from app.api.dependencies.auth import get_current_admin_user
 from app.models.user import User
 from app.services.retrieval.pipeline import retrieval_pipeline
 
@@ -66,7 +66,7 @@ async def search(
     doc_type: Optional[str] = Query(None, description="Filter by document type"),
     department: Optional[str] = Query(None, description="Filter by department"),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(get_current_admin_user),
 ):
     """
     Search for relevant chunks across all documents.
@@ -135,7 +135,7 @@ async def search_with_context(
     doc_type: Optional[str] = Query(None),
     department: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(get_current_admin_user),
 ):
     """
     Search and return assembled context ready for LLM.
@@ -191,7 +191,7 @@ async def search_within_document(
     query: str = Query(..., description="Search query"),
     top_k: int = Query(5, ge=1, le=20),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(get_current_admin_user),
 ):
     """
     Search within a specific document only.
@@ -240,8 +240,8 @@ async def search_within_document(
     )
 
 
-@router.get("/search/test", dependencies=[Depends(get_current_active_user)])
-async def test_search_endpoint(current_user: User = Depends(get_current_active_user)):
+@router.get("/search/test", dependencies=[Depends(get_current_admin_user)])
+async def test_search_endpoint(current_user: User = Depends(get_current_admin_user)):
     """
     Test endpoint to verify search API is working.
     """

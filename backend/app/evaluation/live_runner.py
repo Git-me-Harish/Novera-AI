@@ -185,8 +185,6 @@ async def collect_predictions(
                     # Real chat path, but nothing written to the tenant's history.
                     store=InMemoryConversationStore(),
                     chain_override=chain_override,
-                    # Suggestions are not evaluated; skip their model call.
-                    background_suggestions=False,
                 )
                 await db.rollback()
             evidence = result.get("evidence", {})

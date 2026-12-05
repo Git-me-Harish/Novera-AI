@@ -1,7 +1,7 @@
-import { useCallback, useId, useRef, useState, type DragEvent } from 'react';
+import { useCallback, useRef, useState, type DragEvent } from 'react';
 import { AlertCircle, CheckCircle2, File as FileIcon, Upload, X } from 'lucide-react';
 import api, { errorMessage } from '../../services/api';
-import { Button, Field, IconButton, Input, Modal, Notice, cn } from '../../ui';
+import { Button, Combobox, Field, IconButton, Input, Modal, Notice, cn } from '../../ui';
 
 /** Mirrors the backend defaults (ALLOWED_EXTENSIONS, MAX_UPLOAD_SIZE_MB, 20 per batch). */
 const ALLOWED_EXTENSIONS = ['.pdf', '.docx', '.doc', '.pptx', '.xlsx', '.xls', '.csv', '.md', '.markdown', '.html', '.htm', '.txt'];
@@ -52,7 +52,6 @@ export default function UploadModal({
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
-  const listId = useId();
 
   const add = useCallback((incoming: FileList | File[]) => {
     setResults(null);
@@ -210,11 +209,8 @@ export default function UploadModal({
 
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Document type" hint="Used to filter documents, for example “policy” or “handbook”.">
-                <Input value={docType} onChange={(e) => setDocType(e.target.value)} list={listId} maxLength={50} disabled={uploading} required />
+                <Combobox value={docType} onValueChange={setDocType} options={knownTypes} listLabel="Types in use" maxLength={50} disabled={uploading} required />
               </Field>
-              <datalist id={listId}>
-                {knownTypes.map((t) => <option key={t} value={t} />)}
-              </datalist>
               <Field label="Department" optional>
                 <Input value={department} onChange={(e) => setDepartment(e.target.value)} maxLength={100} disabled={uploading} />
               </Field>

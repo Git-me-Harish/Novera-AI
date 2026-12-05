@@ -3,7 +3,7 @@ import { Check, Wand2, X } from 'lucide-react';
 import { contrastRatio } from '../../../utils/color';
 import { isHex } from '../../../theme/engine';
 import { CONTRAST_RULES, ROLE_LABELS, type Palette, type PaletteRole } from '../../../theme/tokens';
-import { Button, MonoLabel, cn } from '../../../ui';
+import { Button, ColorPicker, MonoLabel, cn } from '../../../ui';
 
 export const ROLE_GROUPS: { title: string; roles: PaletteRole[] }[] = [
   { title: 'Page', roles: ['canvas', 'surface', 'border'] },
@@ -12,7 +12,7 @@ export const ROLE_GROUPS: { title: string; roles: PaletteRole[] }[] = [
   { title: 'Bands and accents', roles: ['band', 'on_band', 'accent', 'on_accent'] },
 ];
 
-/** One palette role: native colour picker plus a hex field that only commits valid values. */
+/** One palette role: colour picker plus a hex field that only commits valid values. */
 function ColorRow({ role, value, onChange, failing }: { role: PaletteRole; value: string; onChange: (hex: string) => void; failing: boolean }) {
   const id = useId();
   const [text, setText] = useState(value);
@@ -28,13 +28,7 @@ function ColorRow({ role, value, onChange, failing }: { role: PaletteRole; value
 
   return (
     <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 py-3 sm:grid-cols-[auto_minmax(0,1fr)_8.5rem] sm:items-center">
-      <input
-        type="color"
-        value={value}
-        onChange={(e) => commit(e.target.value)}
-        aria-label={`${label} colour picker`}
-        className="row-span-2 h-11 w-11 cursor-pointer rounded-sm border border-control bg-canvas p-1 sm:row-span-1"
-      />
+      <ColorPicker value={value} onChange={commit} label={label} className="row-span-2 sm:row-span-1" />
       <div className="min-w-0">
         <label htmlFor={id} className="flex items-center gap-2 text-caption font-medium text-ink">
           {label}

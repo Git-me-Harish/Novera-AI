@@ -53,8 +53,8 @@ function AppRoutes() {
                       <Route path="/chat" element={<ChatPage />} />
                       <Route path="/chat/:conversationId" element={<ChatPage />} />
                       <Route path="/conversations" element={<ConversationsPage />} />
-                      <Route path="/documents" element={<DocumentsPage />} />
-                      <Route path="/documents/:documentId/edit" element={<DocumentEditorPage />} />
+                      <Route path="/documents" element={admin(<DocumentsPage />)} />
+                      <Route path="/documents/:documentId/edit" element={admin(<DocumentEditorPage />)} />
                       <Route path="/profile" element={<ProfilePage />} />
 
                       <Route path="/admin" element={admin(<AdminOverviewPage />)} />

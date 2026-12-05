@@ -11,6 +11,9 @@ const ABSTAIN_PREFIX = "I don't have enough information";
 const REMARK_PLUGINS = [remarkGfm];
 
 /** Renders [n] as an interactive chip linked to source card n. */
+
+/** Outage notices, not answers: shown as an error, without sources. */
+const UNAVAILABLE = new Set(['provider_unavailable', 'error']);
 function CitationChip({ number, source, onActivate }: { number: number; source?: Source; onActivate: (n: number) => void }) {
   return (
     <button
@@ -30,14 +33,19 @@ function CitationChip({ number, source, onActivate }: { number: number; source?:
  * against the passage it cites before it is shown; this makes that visible.
  */
 function Verification({ grounding }: { grounding: Grounding }) {
-  const checked = grounding.sources_checked ?? 0;
+  // Members get the verdict without the per-source detail.
+  const checked = grounding.sources_checked;
   const complete = !grounding.doubtful;
-  const label = complete
-    ? `Checked against ${checked} source${checked === 1 ? '' : 's'}`
-    : 'Partly checked';
+  const label = !complete
+    ? 'Partly checked'
+    : checked == null
+      ? 'Checked against your documents'
+      : `Checked against ${checked} source${checked === 1 ? '' : 's'}`;
   const detail = complete
-    ? 'Every statement in this answer was checked against the passage it cites.'
-    : 'Some statements could not be fully confirmed against their sources. Open the sources to review them.';
+    ? 'Every statement in this answer was checked against the documents it relies on.'
+    : checked == null
+      ? 'Some statements could not be fully confirmed against the documents.'
+      : 'Some statements could not be fully confirmed against their sources. Open the sources to review them.';
   return (
     <span
       className="inline-flex min-h-8 items-center gap-1.5 px-2 font-mono text-label uppercase text-ink-muted"
@@ -62,7 +70,7 @@ function UserMessage({ content }: { content: string }) {
 
 function AssistantMessage({ message }: { message: ChatMessage }) {
   const sources = (message.metadata?.sources ?? []) as Source[];
-  const isError = Boolean(message.metadata?.error);
+  const isError = Boolean(message.metadata?.error) || UNAVAILABLE.has(message.metadata?.finish_reason ?? '');
   const grounding = message.metadata?.grounding ?? null;
   const abstained = message.content.startsWith(ABSTAIN_PREFIX)
     || grounding?.verdict === 'abstained' || grounding?.verdict === 'ungrounded';
@@ -71,18 +79,25 @@ function AssistantMessage({ message }: { message: ChatMessage }) {
   const cited = useMemo(() => new Set(citedNumbers(message.content)), [message.content]);
   const markdown = useMemo(() => linkCitations(message.content), [message.content]);
   const [showSources, setShowSources] = useState(false);
+  const [showSearched, setShowSearched] = useState(false);
+  // Cited passages are the evidence; the rest were only searched.
+  const citedSources = sources.map((source, i) => ({ source, number: i + 1 })).filter(({ number }) => cited.has(number));
+  const searchedSources = sources.map((source, i) => ({ source, number: i + 1 })).filter(({ number }) => !cited.has(number));
+  const primary = citedSources.length > 0 ? citedSources : searchedSources;
+  const secondary = citedSources.length > 0 ? searchedSources : [];
   const [active, setActive] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const cardRefs = useRef<Record<number, HTMLLIElement | null>>({});
 
   const activate = useCallback((number: number) => {
     setShowSources(true);
+    if (!cited.has(number)) setShowSearched(true);
     setActive(number);
     // Wait for the panel to render before scrolling the card into view.
     requestAnimationFrame(() =>
       cardRefs.current[number]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
     );
-  }, []);
+  }, [cited]);
 
   const copy = async () => {
     try {
@@ -128,20 +143,22 @@ function AssistantMessage({ message }: { message: ChatMessage }) {
         <p className="mt-3 flex items-start gap-1.5 text-caption text-ink-muted">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
           {removed === 1
-            ? 'One statement was removed because the sources do not support it.'
-            : `${removed} statements were removed because the sources do not support them.`}
+            ? 'One statement was removed because the documents do not support it.'
+            : `${removed} statements were removed because the documents do not support them.`}
         </p>
       )}
 
       <div className="mt-4 flex flex-wrap items-center gap-1">
-        {sources.length > 0 && (
+        {sources.length > 0 && !isError && (
           <button
             type="button"
             onClick={() => setShowSources((v) => !v)}
             aria-expanded={showSources}
             className="inline-flex min-h-8 items-center gap-1.5 rounded-pill border border-border px-3 font-mono text-label uppercase text-ink transition-colors hover:border-ink pointer-coarse:min-h-10"
           >
-            {sources.length} source{sources.length === 1 ? '' : 's'}
+            {citedSources.length > 0
+              ? `${citedSources.length} source${citedSources.length === 1 ? '' : 's'}`
+              : `Searched ${sources.length} passage${sources.length === 1 ? '' : 's'}`}
             {showSources ? <ChevronUp className="h-3.5 w-3.5" aria-hidden /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden />}
           </button>
         )}
@@ -152,20 +169,49 @@ function AssistantMessage({ message }: { message: ChatMessage }) {
         </IconButton>
       </div>
 
-      {showSources && sources.length > 0 && (
-        <ol className="mt-4 grid gap-3 md:grid-cols-2" aria-label="Sources for this answer">
-          {sources.map((source, index) => (
-            <SourceCard
-              key={`${source.chunk_id}-${index}`}
-              ref={(el) => { cardRefs.current[index + 1] = el; }}
-              source={source}
-              number={index + 1}
-              cited={cited.has(index + 1)}
-              active={active === index + 1}
-              canOpen
-            />
-          ))}
-        </ol>
+      {showSources && sources.length > 0 && !isError && (
+        <div className="mt-3 max-w-2xl">
+          <ol className="grid items-start gap-2 sm:grid-cols-2" aria-label={citedSources.length > 0 ? 'Sources for this answer' : 'Passages searched'}>
+            {primary.map(({ source, number }, index) => (
+              <SourceCard
+                key={`${source.chunk_id}-${number}`}
+                ref={(el) => { cardRefs.current[number] = el; }}
+                source={source}
+                number={number}
+                index={index}
+                active={active === number}
+                canOpen
+              />
+            ))}
+          </ol>
+          {secondary.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowSearched((v) => !v)}
+                aria-expanded={showSearched}
+                className="mt-2.5 inline-flex items-center gap-1 text-micro text-ink-muted underline-offset-4 hover:text-ink hover:underline"
+              >
+                {showSearched ? 'Hide' : 'Show'} {secondary.length} other passage{secondary.length === 1 ? '' : 's'} searched
+              </button>
+              {showSearched && (
+                <ol className="mt-2 grid items-start gap-2 sm:grid-cols-2" aria-label="Other passages searched">
+                  {secondary.map(({ source, number }, index) => (
+                    <SourceCard
+                      key={`${source.chunk_id}-${number}`}
+                      ref={(el) => { cardRefs.current[number] = el; }}
+                      source={source}
+                      number={number}
+                      index={index}
+                      active={active === number}
+                      canOpen
+                    />
+                  ))}
+                </ol>
+              )}
+            </>
+          )}
+        </div>
       )}
     </article>
   );

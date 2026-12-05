@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime, timezone
 from typing import Any, AsyncGenerator, Optional
 
@@ -18,8 +17,8 @@ from app.services.generation.conversation_manager import (
 )
 from app.services.generation.conversation_titles import schedule_title
 from app.services.generation.context_manager import ConversationContext, context_manager
+from app.services.generation.query_rewriter import standalone_query
 from app.services.retrieval.query_processor import query_processor
-from app.services.generation.suggestion_service import suggestion_service
 from app.services.generation.semantic_cache import semantic_cache
 from app.services.embedding.embedding_service import embedding_service
 from app.core.config import settings
@@ -85,7 +84,6 @@ class ChatService:
         return_evidence: bool = False,
         store: Optional[ConversationStoreProtocol] = None,
         chain_override: Optional[ChatChain] = None,
-        background_suggestions: bool = True,
     ) -> dict[str, Any]:
         """Answer one chat turn.
 
@@ -173,9 +171,17 @@ class ChatService:
             conv_context = ConversationContext(conversation_id, dict(conversation.context))
         conv_context.update_from_query(query, processed_query)
 
-        reformulated_query = query_processor.reformulate_with_context(
-            query, conv_context
-        )
+        # Memory for search: a follow-up ("how is it calculated?") is
+        # rewritten with the conversation so retrieval sees what it refers to.
+        reformulated_query = None
+        if prior_history and chain is not None:
+            reformulated_query = await standalone_query(query, prior_history, chain)
+            if trace and reformulated_query:
+                trace.event("standalone_rewrite", changed=reformulated_query != query)
+        if not reformulated_query:
+            reformulated_query = query_processor.reformulate_with_context(
+                query, conv_context
+            )
         if reformulated_query != query:
             logger.info(
                 f"🔄 Reformulated: query_hash={hash_value(query)}, "
@@ -465,27 +471,10 @@ class ChatService:
             is_first_turn=is_first_turn,
         )
 
-        # Suggestions — fire in background, never block response:
+        # Follow-up questions are asked for separately once the answer is on
+        # screen (GET /chat/conversations/{id}/follow-ups), so they never
+        # delay it. ``suggestions`` stays in the payload for older clients.
         suggestions: list[str] = []
-        try:
-            suggestions = suggestion_service._get_fallback_suggestions(
-                conv_context.get_context_summary(), answer
-            )
-        except Exception:
-            suggestions = []
-
-        if background_suggestions:
-            try:
-                asyncio.get_running_loop().create_task(
-                    suggestion_service.generate_suggestions(
-                        last_query=query,
-                        last_response=answer,
-                        context_summary=conv_context.get_context_summary(),
-                        sources=sources,
-                    )
-                )
-            except Exception:
-                pass
 
         # Build response payload:
         if sources:
@@ -514,6 +503,7 @@ class ChatService:
                 "model": (generation_result or {}).get("model"),
                 "cache_hit": (generation_result or {}).get("cache_hit", False),
                 "grounding": (generation_result or {}).get("grounding"),
+                "finish_reason": (generation_result or {}).get("finish_reason"),
                 "searched_documents": should_search,
                 "retrieval_metadata": retrieval_metadata,
                 "context_summary": conv_context.get_context_summary(),
