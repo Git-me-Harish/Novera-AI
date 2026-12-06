@@ -28,6 +28,13 @@ class Evidence(BaseModel):
         return " ".join(str(value or "").split())
 
 
+class Turn(BaseModel):
+    """An earlier turn of a conversation case, replayed before the question."""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=10_000)
+
+
 class GoldenExample(BaseModel):
     """One evaluation question and its human-authored expectations."""
 
@@ -43,6 +50,11 @@ class GoldenExample(BaseModel):
     must_cite: bool = True
     answer_type: Literal["factual", "numeric", "abstention", "list", "conversational"] = "factual"
     should_abstain: bool = False
+    # Conversation cases: earlier turns replayed first, so the question tests
+    # whether the assistant resolves "it"/"that" from the conversation.
+    turns: list[Turn] = Field(default_factory=list, max_length=12)
+    # fact | list | multi_passage | cross_document | conversation | unanswerable | messy
+    category: str = Field(default="", max_length=32)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("question", "expected_answer", mode="before")
@@ -80,6 +92,7 @@ class EvaluationCaseResult(BaseModel):
     """Machine-generated metrics for a single golden example."""
 
     example_id: str
+    category: str = ""
     retrieval_ids: list[str] = Field(default_factory=list)
     cited_source_numbers: list[int] = Field(default_factory=list)
     retrieved_relevant_ids: list[str] = Field(default_factory=list)
@@ -125,6 +138,9 @@ class EvaluationReport(BaseModel):
     dataset_size: int
     configuration: dict[str, Any] = Field(default_factory=dict)
     metrics: dict[str, float] = Field(default_factory=dict)
+    # The headline metrics per golden-set category, so a regression in one
+    # kind of question (say, conversations) is not averaged away.
+    by_category: dict[str, dict[str, float]] = Field(default_factory=dict)
     cases: list[EvaluationCaseResult] = Field(default_factory=list)
     passed: bool = False
     failures: list[str] = Field(default_factory=list)

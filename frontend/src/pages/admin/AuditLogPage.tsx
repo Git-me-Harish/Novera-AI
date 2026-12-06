@@ -39,6 +39,10 @@ const ACTIONS: Record<string, string> = {
   'chunk.deleted': 'Deleted chunk',
   'quota.exceeded': 'Hit a plan limit',
   'access.denied': 'Was denied access',
+  'evaluation.set_created': 'Created answer key',
+  'evaluation.set_frozen': 'Froze answer key',
+  'evaluation.set_deleted': 'Deleted answer key',
+  'evaluation.set_exported': 'Downloaded answer key',
 };
 
 const CATEGORIES = [
@@ -52,6 +56,7 @@ const CATEGORIES = [
   { value: 'organization.', label: 'Organization' },
   { value: 'quota.', label: 'Plan limits' },
   { value: 'access.', label: 'Access denied' },
+  { value: 'evaluation.', label: 'Answer quality' },
 ];
 
 const OUTCOME_TONE: Record<AuditEvent['outcome'], BadgeTone> = { success: 'neutral', failure: 'error', denied: 'warning' };

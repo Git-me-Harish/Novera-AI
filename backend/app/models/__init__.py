@@ -5,6 +5,7 @@ from app.models.customization import OrganizationCustomization
 from app.models.response_cache import ResponseCacheEntry
 from app.models.conversation import Conversation, ConversationMessage
 from app.models.tenancy import AuditEvent, OrganizationInvitation
+from app.models.evaluation import EvalSet, EvalCase
 
 __all__ = [
     'Organization',
@@ -20,4 +21,6 @@ __all__ = [
     'ConversationMessage',
     'AuditEvent',
     'OrganizationInvitation',
+    'EvalSet',
+    'EvalCase',
 ]
