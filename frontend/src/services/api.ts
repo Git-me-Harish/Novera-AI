@@ -567,6 +567,91 @@ export function saveBlob(blob: Blob, filename: string): void {
   window.URL.revokeObjectURL(url);
 }
 
+/* ── Golden evaluation sets ────────────────────────────────────────────── */
+
+export type EvalCategory =
+  | 'fact' | 'list' | 'multi_passage' | 'cross_document' | 'conversation' | 'unanswerable' | 'messy';
+export type EvalCaseStatus = 'draft' | 'approved' | 'rejected';
+
+export interface EvalGeneration {
+  state: 'idle' | 'running' | 'cancelling' | 'cancelled' | 'done' | 'failed' | 'interrupted';
+  progress?: { wanted: number; written: number; discarded: number; calls: number; failed_calls: number };
+  error?: string;
+  started_at?: string;
+  finished_at?: string;
+}
+
+export interface EvalSetSummary {
+  id: string;
+  name: string;
+  version: number;
+  status: 'draft' | 'frozen';
+  target_size: number;
+  totals: Record<EvalCaseStatus, number>;
+  categories: ({ category: EvalCategory; target: number } & Record<EvalCaseStatus, number>)[];
+  generation: EvalGeneration;
+  created_at: string | null;
+  frozen_at: string | null;
+}
+
+export interface EvalSetDetail extends EvalSetSummary {
+  documents: { document_id: string; document: string; approved: number; draft: number; minimum: number }[];
+}
+
+export interface EvalCaseSummary {
+  id: string;
+  key: string;
+  category: EvalCategory;
+  variant: string;
+  answer_type: string;
+  question: string;
+  status: EvalCaseStatus;
+  origin: 'generated' | 'imported' | 'manual';
+  should_abstain: boolean;
+  warnings: number;
+  reviewed_at: string | null;
+}
+
+export interface EvalEvidence {
+  chunk_id: string | null;
+  document_id: string | null;
+  document: string | null;
+  quote: string;
+  pages: number[] | null;
+}
+
+export interface EvalPassage {
+  chunk_id: string;
+  document_id: string;
+  document: string;
+  pages: number[];
+  content: string;
+  highlights: { evidence: number; start: number; end: number }[];
+}
+
+export interface EvalCaseDetail extends EvalCaseSummary {
+  turns: { role: 'user' | 'assistant'; content: string }[];
+  expected_answer: string;
+  acceptable_answers: string[];
+  evidence: EvalEvidence[];
+  must_cite: boolean;
+  checks: { name: string; ok: boolean | null; message: string }[];
+  review_notes: string;
+  passages: EvalPassage[];
+}
+
+export interface EvalCaseUpdate {
+  question?: string;
+  turns?: { role: 'user' | 'assistant'; content: string }[];
+  expected_answer?: string;
+  acceptable_answers?: string[];
+  evidence?: { chunk_id: string; quote: string }[];
+  should_abstain?: boolean;
+  answer_type?: string;
+  status?: EvalCaseStatus;
+  review_notes?: string;
+}
+
 /* ── API ──────────────────────────────────────────────────────────────── */
 
 class APIService {
@@ -1263,6 +1348,65 @@ class APIService {
 
   async exportConversationPDF(conversationId: string): Promise<Blob> {
     return this.exportConversation(conversationId, 'pdf');
+  }
+  /* Golden evaluation sets (administrators) */
+
+  async listEvalSets(): Promise<EvalSetSummary[]> {
+    const response = await client.get<{ sets: EvalSetSummary[] }>('/evaluation/sets');
+    return response.data.sets;
+  }
+
+  async createEvalSet(body: { name?: string; target_size?: number; copy_from?: string }): Promise<EvalSetSummary> {
+    const response = await client.post<EvalSetSummary>('/evaluation/sets', body);
+    return response.data;
+  }
+
+  async getEvalSet(setId: string): Promise<EvalSetDetail> {
+    const response = await client.get<EvalSetDetail>(`/evaluation/sets/${setId}`);
+    return response.data;
+  }
+
+  async deleteEvalSet(setId: string): Promise<void> {
+    await client.delete(`/evaluation/sets/${setId}`);
+  }
+
+  async startEvalDrafting(setId: string): Promise<EvalGeneration> {
+    const response = await client.post<EvalGeneration>(`/evaluation/sets/${setId}/generate`);
+    return response.data;
+  }
+
+  async cancelEvalDrafting(setId: string): Promise<EvalGeneration> {
+    const response = await client.post<EvalGeneration>(`/evaluation/sets/${setId}/generate/cancel`);
+    return response.data;
+  }
+
+  async freezeEvalSet(setId: string): Promise<EvalSetSummary> {
+    const response = await client.post<EvalSetSummary>(`/evaluation/sets/${setId}/freeze`);
+    return response.data;
+  }
+
+  async downloadEvalSet(setId: string): Promise<void> {
+    const response = await client.get(`/evaluation/sets/${setId}/export`, { responseType: 'blob' });
+    saveBlob(response.data as Blob, downloadFilename(response.headers['content-disposition'], 'golden-set.jsonl'));
+  }
+
+  async listEvalCases(setId: string, params: {
+    status?: EvalCaseStatus; category?: EvalCategory; q?: string; offset?: number; limit?: number;
+  } = {}): Promise<{ cases: EvalCaseSummary[]; total: number; offset: number; limit: number }> {
+    const response = await client.get(`/evaluation/sets/${setId}/cases`, {
+      params: { ...params, q: params.q || undefined },
+    });
+    return response.data;
+  }
+
+  async getEvalCase(caseId: string): Promise<EvalCaseDetail> {
+    const response = await client.get<EvalCaseDetail>(`/evaluation/cases/${caseId}`);
+    return response.data;
+  }
+
+  async updateEvalCase(caseId: string, body: EvalCaseUpdate): Promise<EvalCaseDetail> {
+    const response = await client.patch<EvalCaseDetail>(`/evaluation/cases/${caseId}`, body);
+    return response.data;
   }
 }
 

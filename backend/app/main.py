@@ -35,7 +35,7 @@ from app.db.session import init_db, close_db
 from app.api.endpoints import (
     health, documents, auth, chat, search,
     admin, document_editor, customization, organization, ai_settings,
-    conversations, tenant_admin,
+    conversations, tenant_admin, evaluation,
 )
 from app.middleware.rate_limit import RateLimitMiddleware
 from app.middleware.request_id import RequestIDMiddleware
@@ -199,6 +199,7 @@ for _router, _tag in [
     (document_editor.router, "Document Editor"),
     (ai_settings.router,     "AI Settings"),
     (tenant_admin.router,    "Organization Admin"),
+    (evaluation.router,      "Evaluation"),
 ]:
     app.include_router(_router, prefix=_pfx, tags=[_tag])
 
