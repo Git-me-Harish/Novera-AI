@@ -1,0 +1,73 @@
+"""The production inventory script: right counts, no names, no writes."""
+from __future__ import annotations
+
+import json
+
+import pytest
+from sqlalchemy import text
+
+from app.db.session import AsyncSessionLocal, engine
+from scripts import tenancy_inventory
+from tests import canary
+
+
+@pytest.fixture
+async def world(tmp_path):
+    await engine.dispose()
+    try:
+        async with AsyncSessionLocal() as db:
+            await db.execute(text("SELECT 1 FROM eval_cases LIMIT 1"))
+    except Exception as exc:  # pragma: no cover - environment dependent
+        pytest.skip(f"PostgreSQL with migrations not available: {type(exc).__name__}")
+    w = await canary.build_world(tmp_path)
+    try:
+        yield w
+    finally:
+        await canary.destroy_world(w)
+        await engine.dispose()
+
+
+async def test_counts_each_organization_without_naming_it(world, tmp_path):
+    report = await tenancy_inventory.run(show_names=False, upload_dir=str(tmp_path))
+    birch = report["per_organization"][str(world.birch.org.id)]
+    assert birch["people"] == 2 and birch["people_by_role"] == {"org_admin": 1, "user": 1}
+    assert birch["documents"] == 1 and birch["chunks"] == 1 and birch["messages"] == 2
+    assert birch["answer_keys"] == 1 and birch["answer_key_cases"] == 1 and birch["open_invitations"] == 1
+    assert report["per_organization"][str(world.cobalt.org.id)]["suspended"] is True
+    assert report["platform_accounts_by_home_org"][str(world.home.id)] == 1
+    # The upload folder holds exactly the canary documents' files, and each is referenced.
+    assert report["files"]["files_on_disk"] == 3
+    assert report["files"]["files_no_document_points_to"] == 0
+
+    dumped = json.dumps(report, default=str)
+    for tenant in world.tenants:
+        for secret in (tenant.marker, tenant.email_domain, tenant.org.name):
+            assert secret not in dumped
+
+
+async def test_names_appear_only_when_asked(world, tmp_path):
+    report = await tenancy_inventory.run(show_names=True, upload_dir=str(tmp_path))
+    assert report["per_organization"][str(world.acme.org.id)]["name"] == world.acme.org.name
+
+
+async def test_a_mismatched_row_is_reported(world, tmp_path):
+    async with AsyncSessionLocal() as db:
+        # Birch's document, uploaded by someone in Acme: the kind of row a migration must not strand.
+        await db.execute(text("UPDATE documents SET uploaded_by = :u WHERE id = :d"),
+                         {"u": world.acme.owner.id, "d": world.birch.document.id})
+        await db.commit()
+    report = await tenancy_inventory.run(show_names=False, upload_dir=str(tmp_path))
+    assert report["consistency_checks"]["documents_uploaded_by_someone_in_another_org"] >= 1
+
+
+async def test_its_transaction_cannot_write(world, tmp_path, monkeypatch):
+    # Slip a write into the script's own checks: the database must refuse it.
+    sneaky = dict(tenancy_inventory.CONSISTENCY_CHECKS)
+    sneaky["a_write"] = "UPDATE organizations SET display_name = 'changed' WHERE id = '%s' RETURNING 1" % world.acme.org.id
+    monkeypatch.setattr(tenancy_inventory, "CONSISTENCY_CHECKS", sneaky)
+    with pytest.raises(Exception, match="read-only"):
+        await tenancy_inventory.run(show_names=False, upload_dir=str(tmp_path))
+    async with AsyncSessionLocal() as db:
+        name = (await db.execute(text("SELECT display_name FROM organizations WHERE id = :id"),
+                                 {"id": world.acme.org.id})).scalar_one()
+    assert name == world.acme.org.display_name

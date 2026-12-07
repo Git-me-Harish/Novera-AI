@@ -1,0 +1,247 @@
+"""Three synthetic organizations for tenant-isolation tests.
+
+    Acme    active; the organization whose people try to reach the others
+    Birch   active; the target whose data must stay out of reach
+    Cobalt  suspended; nobody in it may use anything
+
+Every organization gets an owner, a member, a completed document with one
+chunk, a conversation with messages, an answer key with a case and an open
+invitation. Each one's text carries a marker word found nowhere else
+(``canarybirch<tag>``), its people's emails share a domain found nowhere
+else, and its chunk's embedding points in its own direction (a different
+one-hot axis), so a leak shows up as a marker, a domain or a nearest
+neighbour from the wrong organization.
+
+The platform account (today's ``super_admin``) lives in a home organization
+of its own, as it does on production, and belongs to none of the three.
+
+``snapshot(org_id)`` fingerprints every row an organization owns, so a test
+can prove that an attempt changed nothing.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import UUID, uuid4
+
+from sqlalchemy import text
+
+from app.core.security import create_access_token, get_password_hash
+from app.db.session import AsyncSessionLocal
+from app.models.conversation import Conversation, ConversationMessage
+from app.models.document import Chunk, Document
+from app.models.evaluation import EvalCase, EvalSet
+from app.models.organization import Organization
+from app.models.tenancy import OrganizationInvitation
+from app.models.user import User
+
+PASSWORD = "Canary-Tenant-Passw0rd!"
+_HASH: str | None = None
+
+
+def _password_hash() -> str:
+    global _HASH  # bcrypt is slow on purpose; hash once per test run
+    if _HASH is None:
+        _HASH = get_password_hash(PASSWORD)
+    return _HASH
+
+
+def bearer(user: User) -> dict:
+    token = create_access_token(data={
+        "sub": str(user.id), "email": user.email, "role": user.role,
+        "organization_id": str(user.organization_id) if user.organization_id else None,
+    })
+    return {"Authorization": f"Bearer {token}"}
+
+
+@dataclass
+class Tenant:
+    name: str
+    org: Organization
+    owner: User
+    member: User
+    document: Document
+    chunk: Chunk
+    conversation: Conversation
+    eval_set: EvalSet
+    case: EvalCase
+    invitation: OrganizationInvitation
+    marker: str
+    email_domain: str
+    axis: int
+    ids: dict[str, UUID] = field(default_factory=dict)
+
+    @property
+    def leak_tokens(self) -> tuple[str, ...]:
+        """Strings that may only ever appear in this organization's responses."""
+        return (self.marker, self.email_domain)
+
+
+def _user(org_id: UUID, role: str, domain: str, label: str) -> User:
+    tag = uuid4().hex[:8]
+    return User(id=uuid4(), email=f"{label}-{tag}@{domain}", username=f"{label}-{tag}",
+                hashed_password=_password_hash(), organization_id=org_id, role=role,
+                is_active=True, is_verified=True)
+
+
+def embedding_for(axis: int) -> list[float]:
+    from app.services.embedding.embedding_service import embedding_service
+
+    vector = [0.0] * embedding_service.dimensions
+    vector[axis] = 1.0
+    return vector
+
+
+def embedding_towards_everyone() -> list[float]:
+    """Equally close (cosine 0.58) to every canary chunk: a search that forgets its filter finds them all."""
+    from app.services.embedding.embedding_service import embedding_service
+
+    vector = [0.0] * embedding_service.dimensions
+    for axis in range(3):
+        vector[axis] = 1.0
+    return vector
+
+
+def _tenant(name: str, tag: str, axis: int, files: Path, *, active: bool = True) -> tuple[Tenant, list]:
+    from app.services.embedding.embedding_service import embedding_service
+
+    marker = f"canary{name}{tag}"
+    domain = f"{name}-{tag}.canary.invalid"
+    org = Organization(id=uuid4(), name=f"canary-{name}-{tag}", slug=f"canary-{name}-{tag}",
+                       display_name=f"Canary {name.title()}", is_active=active,
+                       suspended_at=None if active else datetime.now(timezone.utc),
+                       suspended_reason=None if active else "Canary: suspended on purpose")
+    owner = _user(org.id, "org_admin", domain, "owner")
+    member = _user(org.id, "user", domain, "member")
+    body = f"The {marker} lending policy caps a first loan at 25,000 rupees."
+    path = files / f"{marker}.txt"
+    path.write_text(body, encoding="utf-8")
+    document = Document(id=uuid4(), organization_id=org.id, filename=f"{marker}.txt",
+                        original_filename=f"{marker}.txt", file_path=str(path),
+                        file_size_bytes=len(body), file_hash=uuid4().hex, doc_type="policy",
+                        department="lending", status="completed", total_chunks=1, total_pages=1,
+                        uploaded_by=owner.id)
+    chunk = Chunk(id=uuid4(), document_id=document.id, content=body, content_length=len(body),
+                  token_count=16, chunk_type="text", page_numbers=[1], section_title="Loans",
+                  position=0, chunk_index=0, embedding=embedding_for(axis),
+                  embedding_provider=embedding_service.provider,
+                  embedding_model=embedding_service.model_name,
+                  embedding_dimensions=embedding_service.dimensions)
+    conversation = Conversation(id=uuid4(), organization_id=org.id, user_id=member.id,
+                                title=f"About {marker}", message_count=2)
+    messages = [
+        ConversationMessage(id=uuid4(), conversation_id=conversation.id, organization_id=org.id,
+                            sequence=1, role="user", content=f"What does {marker} cap a first loan at?"),
+        ConversationMessage(id=uuid4(), conversation_id=conversation.id, organization_id=org.id,
+                            sequence=2, role="assistant", content=f"{marker}: 25,000 rupees."),
+    ]
+    eval_set = EvalSet(id=uuid4(), organization_id=org.id, name=f"Answer key {marker}", version=1,
+                       status="draft", created_by=owner.id)
+    case = EvalCase(id=uuid4(), set_id=eval_set.id, organization_id=org.id, key=f"C-{tag}",
+                    category="fact", question=f"What does {marker} cap a first loan at?",
+                    expected_answer="25,000 rupees", source_chunk_ids=[str(chunk.id)])
+    invitation = OrganizationInvitation(id=uuid4(), organization_id=org.id,
+                                        email=f"invitee-{tag}@{domain}", role="user",
+                                        token_hash=uuid4().hex + uuid4().hex, invited_by=owner.id,
+                                        expires_at=datetime.now(timezone.utc) + timedelta(days=7))
+    tenant = Tenant(name=name, org=org, owner=owner, member=member, document=document, chunk=chunk,
+                    conversation=conversation, eval_set=eval_set, case=case, invitation=invitation,
+                    marker=marker, email_domain=domain, axis=axis)
+    tenant.ids = {
+        "organization_id": org.id, "document_id": document.id, "chunk_id": chunk.id,
+        "conversation_id": conversation.id, "set_id": eval_set.id, "case_id": case.id,
+        "invitation_id": invitation.id, "user_id": member.id,
+    }
+    # Insert order follows the foreign keys.
+    rows = [[org], [owner, member], [document, eval_set, conversation, invitation],
+            [chunk, case, *messages]]
+    return tenant, rows
+
+
+async def build_world(files: Path) -> SimpleNamespace:
+    tag = uuid4().hex[:8]
+    acme, acme_rows = _tenant("acme", tag, 0, files)
+    birch, birch_rows = _tenant("birch", tag, 1, files)
+    cobalt, cobalt_rows = _tenant("cobalt", tag, 2, files, active=False)
+    home = Organization(id=uuid4(), name=f"canary-platform-{tag}", slug=f"canary-platform-{tag}",
+                        display_name="Canary platform home")
+    platform = _user(home.id, "super_admin", f"platform-{tag}.canary.invalid", "platform")
+    async with AsyncSessionLocal() as db:
+        for layer in range(4):
+            for rows in (acme_rows, birch_rows, cobalt_rows):
+                db.add_all(rows[layer])
+            if layer == 0:
+                db.add(home)
+            if layer == 1:
+                db.add(platform)
+            await db.flush()
+        await db.commit()
+    return SimpleNamespace(tag=tag, acme=acme, birch=birch, cobalt=cobalt, home=home, platform=platform,
+                           tenants=(acme, birch, cobalt))
+
+
+_BY_ORG = [
+    "audit_events", "conversation_messages", "conversations", "eval_cases", "eval_sets",
+    "organization_invitations", "organization_customizations", "response_cache_entries",
+]
+
+
+async def destroy_world(world: SimpleNamespace) -> None:
+    orgs = [str(t.org.id) for t in world.tenants] + [str(world.home.id)]
+    async with AsyncSessionLocal() as db:
+        users = "SELECT id FROM users WHERE organization_id = ANY(CAST(:orgs AS uuid[]))"
+        docs = "SELECT id FROM documents WHERE organization_id = ANY(CAST(:orgs AS uuid[]))"
+        for sql in (
+            f"DELETE FROM refresh_tokens WHERE user_id IN ({users})",
+            f"DELETE FROM password_reset_tokens WHERE user_id IN ({users})",
+            f"DELETE FROM email_verification_tokens WHERE user_id IN ({users})",
+            f"DELETE FROM audit_events WHERE actor_user_id IN ({users})",
+            *(f"DELETE FROM {table} WHERE organization_id = ANY(CAST(:orgs AS uuid[]))" for table in _BY_ORG),
+            f"DELETE FROM chunk_edit_history WHERE document_id IN ({docs})",
+            f"DELETE FROM chunks WHERE document_id IN ({docs})",
+            "DELETE FROM documents WHERE organization_id = ANY(CAST(:orgs AS uuid[]))",
+            "DELETE FROM users WHERE organization_id = ANY(CAST(:orgs AS uuid[]))",
+            "DELETE FROM organizations WHERE id = ANY(CAST(:orgs AS uuid[]))",
+        ):
+            await db.execute(text(sql), {"orgs": orgs})
+        await db.commit()
+
+
+# Every table that holds an organization's data, and how its rows are found.
+_OWNED = {
+    "organizations": "id = :org",
+    "users": "organization_id = :org",
+    "documents": "organization_id = :org",
+    "chunks": "document_id IN (SELECT id FROM documents WHERE organization_id = :org)",
+    "chunk_edit_history": "document_id IN (SELECT id FROM documents WHERE organization_id = :org)",
+    "conversations": "organization_id = :org",
+    "conversation_messages": "organization_id = :org",
+    "eval_sets": "organization_id = :org",
+    "eval_cases": "organization_id = :org",
+    "organization_invitations": "organization_id = :org",
+    "organization_customizations": "organization_id = :org",
+    "response_cache_entries": "organization_id = :org",
+    "audit_events": "organization_id = :org",
+    "refresh_tokens": "user_id IN (SELECT id FROM users WHERE organization_id = :org)",
+    "password_reset_tokens": "user_id IN (SELECT id FROM users WHERE organization_id = :org)",
+}
+
+
+async def snapshot(org_id: UUID) -> dict[str, str]:
+    """A fingerprint of every row the organization owns, table by table."""
+    result = {}
+    async with AsyncSessionLocal() as db:
+        for table, where in _OWNED.items():
+            result[table] = (await db.execute(
+                text(f"SELECT count(*) || ':' || md5(coalesce(string_agg(t::text, '|' ORDER BY t::text), '')) "
+                     f"FROM {table} t WHERE {where}"),
+                {"org": org_id},
+            )).scalar_one()
+    return result
+
+
+def leaked(body: str, tenant: Tenant) -> list[str]:
+    lowered = body.lower()
+    return [token for token in tenant.leak_tokens if token.lower() in lowered]

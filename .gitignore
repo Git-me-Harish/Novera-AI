@@ -57,6 +57,7 @@ backend/data/
 # store and are passed to the runners by path (see backend/app/evaluation/README.md).
 backend/evals/test_evals/
 *inventory*.csv
+*inventory*.json
 
 # Local one-off maintenance scripts
 backend/check_module1_before.py

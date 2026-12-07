@@ -93,6 +93,24 @@ storage (S3/R2) removes both limits: the worker then becomes its own service
   answers show no citations.
 - Try voice input in the browser.
 
+### Tenancy inventory (read-only, before any tenancy migration)
+
+Before a migration that changes how data belongs to organizations, take an
+inventory of the environment being migrated. In the web service's **Shell**
+tab on Render:
+
+```bash
+cd /app && python -m scripts.tenancy_inventory > /tmp/tenancy-inventory.json; echo "exit $?"
+cat /tmp/tenancy-inventory.json
+```
+
+It runs in a read-only transaction and prints counts per organization,
+consistency checks and a comparison of stored files with documents. It
+prints no names, emails, file names or document text; `--show-names` adds
+organization names. Exit code 1 means at least one consistency check found
+rows that disagree; the plan must deal with those before migrating. Do not
+commit the output: `*inventory*.json` is ignored by git.
+
 ### Environment changes
 
 Model, retrieval and account settings are in `render.yaml` and match the
