@@ -1,0 +1,284 @@
+"""Every API route and who may call it.
+
+This registry is the single list of routes and their access rules. The test
+suite fails when a route exists without an entry, when an entry names a
+route that no longer exists, or when a route's dependencies disagree with
+its entry. A new route therefore cannot ship without someone deciding who
+may call it.
+
+Stage 6a records the rules as they are enforced today. Each entry also
+names the permission that stage 6b will enforce through one central check,
+and the open findings (from the Phase 6 audit) that still apply to the
+route. Tests marked for a finding are expected to fail until that finding is
+fixed; when one starts passing, remove the finding from the entry.
+
+Nothing here changes behaviour yet: the application does not read this
+module at request time.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+
+
+class Access(str, Enum):
+    PUBLIC = "public"            # no sign-in
+    ACCOUNT = "account"          # any signed-in person, about their own account only
+    TENANT = "tenant"            # inside the caller's organization, needs `permission`
+    PLATFORM = "platform"        # platform staff; checked inside the handler today
+    DEVELOPMENT = "development"  # refused unless ENVIRONMENT=development
+
+
+# Permissions inside an organization (Phase 6 role and permission matrix).
+TENANT_PERMISSIONS = frozenset({
+    "chat.use",
+    "conversations.own",
+    "documents.read",
+    "documents.write",
+    "knowledge_bases.manage",
+    "members.invite",
+    "members.manage",
+    "roles.assign",
+    "settings.ai",
+    "settings.branding",
+    "evaluation.manage",
+    "usage.read",
+    "audit.read",
+    "support.approve",
+    "organization.delete",
+    "organization.export",
+})
+
+# Every role in an organization gets these; the rest are for administrators today.
+MEMBER_PERMISSIONS = frozenset({"chat.use", "conversations.own"})
+
+# Platform staff hold no tenant permissions.
+PLATFORM_PERMISSIONS = frozenset({
+    "platform.tenants.read",
+    "platform.tenants.manage",
+    "platform.support.request",
+    "platform.audit.read",
+    "platform.roles.manage",
+})
+
+ACCOUNT_PERMISSION = "account.self"
+
+# Findings from the Phase 6 audit that tests pin on routes.
+FINDINGS = {
+    "F1": "Platform account reaches other organizations' data through tenant routes",
+    "F12": "Detailed health check is public",
+    "F18": "Chat starts a new conversation for an unknown id but refuses another person's id",
+}
+
+
+@dataclass(frozen=True)
+class RoutePolicy:
+    access: Access
+    permission: str | None = None
+    findings: tuple[str, ...] = ()
+    # Registered only in some configurations (for example DEBUG=true).
+    conditional: bool = False
+
+
+def _public(*findings: str) -> RoutePolicy:
+    return RoutePolicy(Access.PUBLIC, None, findings)
+
+
+def _account() -> RoutePolicy:
+    return RoutePolicy(Access.ACCOUNT, ACCOUNT_PERMISSION)
+
+
+def _tenant(permission: str, *findings: str) -> RoutePolicy:
+    return RoutePolicy(Access.TENANT, permission, findings)
+
+
+def _platform(permission: str) -> RoutePolicy:
+    return RoutePolicy(Access.PLATFORM, permission)
+
+
+def _development(permission: str, conditional: bool = False) -> RoutePolicy:
+    return RoutePolicy(Access.DEVELOPMENT, permission, (), conditional)
+
+
+V1 = "/api/v1"
+
+ROUTE_POLICIES: dict[str, RoutePolicy] = {
+    # ── health ──────────────────────────────────────────────────────────────
+    f"GET {V1}/health": _public(),
+    f"GET {V1}/health/detailed": _public("F12"),
+    f"GET {V1}/health/ready": _public(),
+    f"GET {V1}/health/live": _public(),
+
+    # ── sign-in and account ─────────────────────────────────────────────────
+    f"GET {V1}/auth/registration-mode": _public(),
+    f"POST {V1}/auth/register": _public(),
+    f"GET {V1}/auth/invitations/{{token}}": _public(),
+    f"POST {V1}/auth/invitations/accept": _public(),
+    f"POST {V1}/auth/login": _public(),
+    f"POST {V1}/auth/refresh": _public(),
+    f"POST {V1}/auth/forgot-password": _public(),
+    f"POST {V1}/auth/verify-reset-token": _public(),
+    f"POST {V1}/auth/reset-password": _public(),
+    f"POST {V1}/auth/verify-email": _public(),
+    f"POST {V1}/auth/logout": _account(),
+    f"GET {V1}/auth/me": _account(),
+    f"PUT {V1}/auth/profile": _account(),
+    f"POST {V1}/auth/change-password": _account(),
+    f"POST {V1}/auth/resend-verification": _account(),
+    f"GET {V1}/auth/test": RoutePolicy(Access.DEVELOPMENT, ACCOUNT_PERMISSION, (), conditional=True),
+
+    # ── documents ───────────────────────────────────────────────────────────
+    f"POST {V1}/documents/upload": _tenant("documents.write"),
+    f"POST {V1}/documents/upload-multiple": _tenant("documents.write"),
+    f"GET {V1}/documents": _tenant("documents.read", "F1"),
+    f"GET {V1}/documents/{{document_id}}/status": _tenant("documents.read", "F1"),
+    f"DELETE {V1}/documents/{{document_id}}": _tenant("documents.write", "F1"),
+    f"POST {V1}/documents/{{document_id}}/reprocess": _tenant("documents.write", "F1"),
+    f"GET {V1}/documents/{{document_id}}/info": _tenant("documents.read"),
+    f"PATCH {V1}/documents/{{document_id}}": _tenant("documents.write"),
+    f"GET {V1}/documents/{{document_id}}/chunks": _tenant("documents.read"),
+    f"GET {V1}/documents/{{document_id}}/preview/text": _tenant("documents.read"),
+    f"GET {V1}/documents/{{document_id}}/download": _tenant("documents.read"),
+    f"GET {V1}/documents/{{document_id}}/edit-stats": _tenant("documents.read"),
+    f"POST {V1}/documents/{{document_id}}/generate-all-titles": _tenant("documents.write"),
+    f"PUT {V1}/chunks/{{chunk_id}}/edit": _tenant("documents.write"),
+    f"POST {V1}/chunks/batch-edit": _tenant("documents.write"),
+    f"POST {V1}/chunks/{{chunk_id}}/revert": _tenant("documents.write"),
+    f"DELETE {V1}/chunks/{{chunk_id}}": _tenant("documents.write"),
+    f"GET {V1}/chunks/{{chunk_id}}/history": _tenant("documents.read"),
+    f"POST {V1}/chunks/{{chunk_id}}/generate-title": _tenant("documents.write"),
+    f"PUT {V1}/chunks/{{chunk_id}}/title": _tenant("documents.write"),
+
+    # ── search (sources are for administrators) ─────────────────────────────
+    f"POST {V1}/search": _tenant("documents.read"),
+    f"POST {V1}/search/context": _tenant("documents.read"),
+    f"POST {V1}/search/document/{{document_id}}": _tenant("documents.read"),
+    f"GET {V1}/search/test": _tenant("documents.read"),
+
+    # ── chat and conversations ──────────────────────────────────────────────
+    f"POST {V1}/chat": _tenant("chat.use"),
+    f"GET {V1}/chat/starters": _tenant("chat.use"),
+    f"POST {V1}/chat/transcribe": _tenant("chat.use"),
+    f"GET {V1}/chat/conversations": _tenant("conversations.own"),
+    f"GET {V1}/chat/conversations/stats": _tenant("conversations.own"),
+    f"POST {V1}/chat/conversations/bulk-delete": _tenant("conversations.own"),
+    f"GET {V1}/chat/conversations/{{conversation_id}}": _tenant("conversations.own"),
+    f"PATCH {V1}/chat/conversations/{{conversation_id}}": _tenant("conversations.own"),
+    f"DELETE {V1}/chat/conversations/{{conversation_id}}": _tenant("conversations.own"),
+    f"POST {V1}/chat/conversations/{{conversation_id}}/restore": _tenant("conversations.own"),
+    f"DELETE {V1}/chat/conversations/{{conversation_id}}/permanent": _tenant("conversations.own"),
+    f"GET {V1}/chat/conversations/{{conversation_id}}/follow-ups": _tenant("conversations.own"),
+    f"GET {V1}/chat/conversations/{{conversation_id}}/analytics": _tenant("conversations.own"),
+    f"GET {V1}/chat/conversations/{{conversation_id}}/export": _tenant("conversations.own"),
+    f"POST {V1}/chat/conversations/{{conversation_id}}/export-selected": _tenant("conversations.own"),
+    f"GET {V1}/chat/conversations/{{conversation_id}}/token-stats": _tenant("conversations.own"),
+    f"GET {V1}/chat/test": _development("chat.use"),
+    f"GET {V1}/chat/debug/database": _development("documents.read"),
+    f"GET {V1}/chat/debug/chunks": _development("documents.read"),
+    f"GET {V1}/chat/debug/test-embedding": _development("documents.read"),
+    f"GET {V1}/chat/debug/config": _development("settings.ai"),
+
+    # ── branding ────────────────────────────────────────────────────────────
+    f"GET {V1}/customization/current": _public(),
+    f"GET {V1}/admin/customization": _tenant("settings.branding"),
+    f"PUT {V1}/admin/customization": _tenant("settings.branding"),
+    f"POST {V1}/admin/customization/logo": _tenant("settings.branding"),
+    f"DELETE {V1}/admin/customization/logo": _tenant("settings.branding"),
+    f"POST {V1}/admin/customization/reset": _tenant("settings.branding"),
+    f"GET {V1}/admin/customization/presets": _tenant("settings.branding"),
+    f"POST {V1}/admin/customization/apply-preset": _tenant("settings.branding"),
+    f"GET {V1}/admin/customization/export": _tenant("settings.branding"),
+
+    # ── members and administration ──────────────────────────────────────────
+    f"GET {V1}/admin/users": _tenant("members.manage", "F1"),
+    f"GET {V1}/admin/users/stats": _tenant("members.manage"),
+    f"POST {V1}/admin/users": _tenant("members.manage"),
+    f"GET {V1}/admin/users/{{user_id}}": _tenant("members.manage", "F1"),
+    f"PUT {V1}/admin/users/{{user_id}}": _tenant("roles.assign", "F1"),
+    f"DELETE {V1}/admin/users/{{user_id}}": _tenant("members.manage", "F1"),
+    f"POST {V1}/admin/users/{{user_id}}/reset-password": _tenant("members.manage", "F1"),
+    f"GET {V1}/admin/stats/system": _tenant("usage.read"),
+    f"GET {V1}/admin/documents": _tenant("documents.read", "F1"),
+    f"GET {V1}/admin/analytics/context": _tenant("usage.read"),
+    f"GET {V1}/admin/analytics/retrieval": _tenant("usage.read"),
+    f"GET {V1}/admin/conversations/quality": _tenant("usage.read"),
+    f"GET {V1}/admin/analytics/conversations": _tenant("usage.read"),
+    f"POST {V1}/organization/invitations": _tenant("members.invite"),
+    f"GET {V1}/organization/invitations": _tenant("members.invite"),
+    f"DELETE {V1}/organization/invitations/{{invitation_id}}": _tenant("members.invite"),
+    f"POST {V1}/organization/invitations/{{invitation_id}}/resend": _tenant("members.invite"),
+    f"GET {V1}/organization/usage": _tenant("usage.read"),
+    f"GET {V1}/organization/audit-log": _tenant("audit.read"),
+
+    # ── AI settings ─────────────────────────────────────────────────────────
+    f"GET {V1}/ai/providers": _tenant("settings.ai"),
+    f"GET {V1}/organization/ai-settings": _tenant("settings.ai"),
+    f"PUT {V1}/organization/ai-settings": _tenant("settings.ai"),
+    f"DELETE {V1}/organization/ai-settings": _tenant("settings.ai"),
+    f"POST {V1}/organization/ai-settings/test": _tenant("settings.ai"),
+    f"POST {V1}/organization/ai-settings/models": _tenant("settings.ai"),
+
+    # ── answer keys ─────────────────────────────────────────────────────────
+    f"GET {V1}/evaluation/sets": _tenant("evaluation.manage"),
+    f"POST {V1}/evaluation/sets": _tenant("evaluation.manage"),
+    f"GET {V1}/evaluation/sets/{{set_id}}": _tenant("evaluation.manage"),
+    f"DELETE {V1}/evaluation/sets/{{set_id}}": _tenant("evaluation.manage"),
+    f"POST {V1}/evaluation/sets/{{set_id}}/generate": _tenant("evaluation.manage"),
+    f"POST {V1}/evaluation/sets/{{set_id}}/generate/cancel": _tenant("evaluation.manage"),
+    f"POST {V1}/evaluation/sets/{{set_id}}/freeze": _tenant("evaluation.manage"),
+    f"GET {V1}/evaluation/sets/{{set_id}}/export": _tenant("evaluation.manage"),
+    f"GET {V1}/evaluation/sets/{{set_id}}/cases": _tenant("evaluation.manage"),
+    f"POST {V1}/evaluation/sets/{{set_id}}/cases": _tenant("evaluation.manage"),
+    f"GET {V1}/evaluation/cases/{{case_id}}": _tenant("evaluation.manage"),
+    f"PATCH {V1}/evaluation/cases/{{case_id}}": _tenant("evaluation.manage"),
+
+    # ── platform console ────────────────────────────────────────────────────
+    f"POST {V1}/super-admin/organizations": _platform("platform.tenants.manage"),
+    f"GET {V1}/super-admin/organizations": _platform("platform.tenants.read"),
+    f"GET {V1}/super-admin/organizations/{{organization_id}}": _platform("platform.tenants.read"),
+    f"PUT {V1}/super-admin/organizations/{{organization_id}}": _platform("platform.tenants.manage"),
+    f"POST {V1}/super-admin/organizations/{{organization_id}}/suspend": _platform("platform.tenants.manage"),
+    f"POST {V1}/super-admin/organizations/{{organization_id}}/reactivate": _platform("platform.tenants.manage"),
+    f"GET {V1}/super-admin/organizations/{{organization_id}}/limits": _platform("platform.tenants.read"),
+    f"PUT {V1}/super-admin/organizations/{{organization_id}}/limits": _platform("platform.tenants.manage"),
+    f"DELETE {V1}/super-admin/organizations/{{organization_id}}": _platform("platform.tenants.manage"),
+    f"GET {V1}/super-admin/organizations/{{organization_id}}/users": _platform("platform.tenants.read"),
+    f"POST {V1}/super-admin/organizations/{{organization_id}}/assign-admin": _platform("platform.tenants.manage"),
+    f"POST {V1}/super-admin/organizations/{{organization_id}}/revoke-admin": _platform("platform.tenants.manage"),
+    f"GET {V1}/super-admin/statistics": _platform("platform.tenants.read"),
+
+    # ── the web app (served from the same origin) ───────────────────────────
+    "GET /": _public(),
+    "HEAD /": _public(),
+    "GET /favicon.ico": _public(),
+    "GET /{full_path:path}": _public(),
+}
+
+# Routes that are not API endpoints: static files and, with DEBUG=true only,
+# the interactive API documentation.
+STATIC_MOUNTS = frozenset({"/uploads/branding", "/assets"})
+DEBUG_ONLY_PATHS = frozenset({"/api/openapi.json", "/api/docs", "/docs/oauth2-redirect", "/api/redoc"})
+
+
+def route_key(method: str, path: str) -> str:
+    return f"{method.upper()} {path}"
+
+
+def policy_for(method: str, path: str) -> RoutePolicy | None:
+    return ROUTE_POLICIES.get(route_key(method, path))
+
+
+__all__ = [
+    "ACCOUNT_PERMISSION",
+    "Access",
+    "DEBUG_ONLY_PATHS",
+    "FINDINGS",
+    "MEMBER_PERMISSIONS",
+    "PLATFORM_PERMISSIONS",
+    "ROUTE_POLICIES",
+    "RoutePolicy",
+    "STATIC_MOUNTS",
+    "TENANT_PERMISSIONS",
+    "policy_for",
+    "route_key",
+]
