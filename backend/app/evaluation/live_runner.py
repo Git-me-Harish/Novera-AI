@@ -34,6 +34,22 @@ def _content_hash(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
+async def _replay_turns(db, store, example, organization_id):
+    """Seed a conversation with the example's earlier turns; None when it has none.
+
+    The earlier answers are the reviewed reference answers, not regenerated
+    ones, so a conversation case measures only how the follow-up is handled.
+    """
+    if not example.turns:
+        return None
+    user_id = f"evaluation:{example.id}"
+    conversation = await store.create(db, organization_id=organization_id, user_id=user_id,
+                                      first_question=example.turns[0].content)
+    for turn in example.turns:
+        await store.append_message(db, conversation, turn.role, turn.content)
+    return conversation.id
+
+
 def _safe_retrieved_chunk(
     chunk: dict[str, Any], include_content: bool, example: GoldenExample | None = None
 ) -> dict[str, Any]:
@@ -173,9 +189,11 @@ async def collect_predictions(
                 # classification, reformulation, retrieval, generation and the
                 # output policy. Each question gets a fresh conversation, and
                 # the semantic cache is bypassed so runs measure cold quality.
+                store = InMemoryConversationStore()
+                conversation_id = await _replay_turns(db, store, example, organization_id)
                 result = await chat_service.chat(
                     query=example.question,
-                    conversation_id=None,
+                    conversation_id=conversation_id,
                     user_id=f"evaluation:{example.id}",
                     organization_id=organization_id,
                     db=db,
@@ -183,7 +201,7 @@ async def collect_predictions(
                     use_semantic_cache=False,
                     return_evidence=True,
                     # Real chat path, but nothing written to the tenant's history.
-                    store=InMemoryConversationStore(),
+                    store=store,
                     chain_override=chain_override,
                 )
                 await db.rollback()

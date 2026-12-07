@@ -62,6 +62,10 @@ class Action:
     CHUNK_DELETED = "chunk.deleted"
     QUOTA_EXCEEDED = "quota.exceeded"
     ACCESS_DENIED = "access.denied"
+    EVAL_SET_CREATED = "evaluation.set_created"
+    EVAL_SET_FROZEN = "evaluation.set_frozen"
+    EVAL_SET_DELETED = "evaluation.set_deleted"
+    EVAL_SET_EXPORTED = "evaluation.set_exported"
 
 
 _SECRET_KEYS = ("password", "token", "secret", "api_key", "apikey", "authorization", "key")

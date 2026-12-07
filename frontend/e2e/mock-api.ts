@@ -9,6 +9,7 @@ import {
   AI_PROVIDERS, AI_SETTINGS, ANSWER, AUDIT, CHUNKS, CONVERSATIONS, DOCUMENTS, INVITATIONS, MEMBERS, MESSAGES,
   SOURCES, USAGE, USERS, customization, GROUNDED,
 } from './fixtures';
+import { evaluationState, handleEvaluation, type EvalMockState } from './mock-evaluation';
 
 export interface MockOptions {
   role?: 'admin' | 'member';
@@ -28,6 +29,8 @@ export interface MockOptions {
   followUps?: string[];
   /** POST /chat/transcribe: the transcript, or 'unavailable' for a 503. */
   transcript?: string | 'unavailable';
+  /** Start with no answer keys. */
+  evaluationEmpty?: boolean;
 }
 
 export const FOLLOW_UPS = ['What happens if a member misses two meetings?', 'Who approves a group loan above the branch limit?'];
@@ -46,6 +49,7 @@ export interface MockState {
   customization: ReturnType<typeof customization>;
   conversations: typeof CONVERSATIONS;
   documents: typeof DOCUMENTS;
+  evaluation: EvalMockState;
 }
 
 // A JWT-shaped token with a far-future expiry (the app reads only ``exp``).
@@ -63,6 +67,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     customization: customization(options.theme),
     conversations: options.empty ? [] : structuredClone(CONVERSATIONS),
     documents: options.empty ? [] : structuredClone(DOCUMENTS),
+    evaluation: evaluationState(options.evaluationEmpty),
   };
 
   if (!options.signedOut) {
@@ -217,6 +222,12 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       state.documents = state.documents.filter((d) => d.id !== match![1]);
       return json(route, { message: 'deleted' });
     }
+
+    // ── answer keys (administrators) ──
+    if (path.startsWith('/evaluation') && options.role === 'member') {
+      return json(route, { detail: 'Not enough permissions. Admin access required.' }, 403);
+    }
+    if (path.startsWith('/evaluation')) return handleEvaluation(route, method, path, url, body, state.evaluation);
 
     // ── administration ──
     if (key === 'GET /admin/users') return json(route, { total: MEMBERS.length, users: MEMBERS });

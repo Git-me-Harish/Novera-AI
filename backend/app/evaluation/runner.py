@@ -141,6 +141,7 @@ def evaluate_case(
         judged = False
     return EvaluationCaseResult(
         example_id=example.id,
+        category=example_category(example),
         retrieval_ids=retrieval_ids,
         cited_source_numbers=citations,
         retrieved_relevant_ids=sorted(found_relevant),
@@ -192,6 +193,35 @@ def _percentile(values: list[float], percentile: float) -> float:
     ordered = sorted(values)
     index = min(len(ordered) - 1, max(0, int(round((percentile / 100) * len(ordered) + 0.5)) - 1))
     return ordered[index]
+
+
+def example_category(example: GoldenExample) -> str:
+    """The golden-set category; older sets without one are mapped from their labels."""
+    if example.category:
+        return example.category
+    if example.turns:
+        return "conversation"
+    if example.should_abstain:
+        return "unanswerable"
+    return "list" if example.answer_type == "list" else "fact"
+
+
+def category_breakdown(cases: list[EvaluationCaseResult]) -> dict[str, dict[str, float]]:
+    groups: dict[str, list[EvaluationCaseResult]] = {}
+    for case in cases:
+        groups.setdefault(case.category or "uncategorized", []).append(case)
+    breakdown = {}
+    for category, group in sorted(groups.items()):
+        breakdown[category] = {
+            "count": float(len(group)),
+            "answer_correctness": aggregate(c.answer_correctness for c in group),
+            "faithfulness": aggregate(c.faithfulness for c in group),
+            "abstention_accuracy": aggregate(float(c.abstention_correct) for c in group),
+            "recall_at_5": aggregate(c.recall_at.get("5", 0.0) for c in group),
+            "citation_recall": aggregate(c.citation_recall for c in group),
+            "error_rate": aggregate(float(bool(c.error)) for c in group),
+        }
+    return breakdown
 
 
 def build_report(
@@ -292,6 +322,7 @@ def build_report(
         dataset_size=len(examples),
         configuration=configuration or {},
         metrics=metrics,
+        by_category=category_breakdown(cases),
         cases=cases,
         passed=not failures,
         failures=failures,

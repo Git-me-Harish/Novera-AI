@@ -25,6 +25,8 @@ const MembersPage = lazy(() => import('./pages/admin/UserManagement'));
 const UsagePage = lazy(() => import('./pages/admin/UsagePage'));
 const AuditLogPage = lazy(() => import('./pages/admin/AuditLogPage'));
 const AISettingsPage = lazy(() => import('./pages/admin/AISettingsPage'));
+const EvaluationPage = lazy(() => import('./pages/admin/EvaluationPage'));
+const EvalSetPage = lazy(() => import('./pages/admin/EvalSetPage'));
 const CustomizationPage = lazy(() => import('./pages/admin/CustomizationPage'));
 
 const admin = (page: JSX.Element) => <ProtectedRoute adminOnly>{page}</ProtectedRoute>;
@@ -63,6 +65,8 @@ function AppRoutes() {
                       <Route path="/admin/audit" element={admin(<AuditLogPage />)} />
                       <Route path="/admin/ai" element={admin(<AISettingsPage />)} />
                       <Route path="/admin/customization" element={admin(<CustomizationPage />)} />
+                      <Route path="/admin/evaluation" element={admin(<EvaluationPage />)} />
+                      <Route path="/admin/evaluation/:setId" element={admin(<EvalSetPage />)} />
                       {/* Old bookmarks */}
                       <Route path="/admin/branding" element={<Navigate to="/admin/customization" replace />} />
                       <Route path="/admin/users" element={<Navigate to="/admin/members" replace />} />

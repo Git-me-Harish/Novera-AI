@@ -27,6 +27,45 @@ but it cannot establish expected answers, relevance labels, citation requirement
 or abstention cases by itself. Those labels must be reviewed and exported as the
 JSONL contract above before a release-quality baseline can be recorded.
 
+## Answer keys: drafting and review in the app
+
+Golden sets are built and reviewed in the product (Administration → Answer
+quality), by administrators who know the documents:
+
+1. **Draft.** The organization's own model writes candidates from its
+   processed documents, in the balanced mix (per 150: 45 single facts, 25
+   lists/steps, 20 needing two passages, 10 across two documents, 20
+   two-turn conversations, 20 the documents cannot answer, half of them false
+   premises, and 10 with messy phrasing: typos, very short, Hinglish).
+   Documents are covered least-first; pairs of passages are chosen by
+   embedding similarity. About 35% more drafts are written than needed,
+   because reviewers reject some.
+2. **Automatic checks** (`app/services/evaluation/drafting.py`) discard a
+   draft whose quoted evidence is not the passage's own text, whose answer
+   states figures the passages do not, that mentions "the passage" or a file
+   name, that near-duplicates another question, or that claims two passages
+   or documents but uses one. Survivors carry advisory checks for the reviewer.
+3. **Review.** Approve, correct or reject each draft. Evidence can only be
+   set by selecting text in a passage (the server re-locates it), and a case
+   is approvable only with evidence unless the documents do not answer it.
+4. **Freeze.** A set with no undecided drafts becomes immutable. Documents
+   changing later means a new version, optionally starting from the approved
+   cases of the last one.
+5. **Export** (`GET /evaluation/sets/{id}/export`, or the CLI below) writes
+   `GoldenExample` JSONL for the three gate steps. Conversation cases carry
+   `turns`, which `live_runner` replays (with the reviewed earlier answers)
+   before asking the question; reports break metrics down `by_category`.
+
+```powershell
+# Carry an approved JSONL set into a new answer key, draft, export a frozen set
+python -m app.evaluation.golden_sets import --org <uuid> --reviewer <admin email> --file <approved.jsonl>
+python -m app.evaluation.golden_sets draft --org <uuid> --set <uuid>
+python -m app.evaluation.golden_sets export --org <uuid> --set <uuid> --output ..\artifacts\golden.jsonl
+```
+
+Exports contain passages of the organization's documents: keep them in the
+protected evaluation store, never in this repository.
+
 ## Prediction contract
 
 The system-under-test records one JSON object per golden example:
