@@ -104,6 +104,18 @@ cd /app && python -m scripts.tenancy_inventory > /tmp/tenancy-inventory.json; ec
 cat /tmp/tenancy-inventory.json
 ```
 
+If the running release does not include the script yet (`No module named
+scripts.tenancy_inventory`), fetch it from a reviewed commit into `/tmp` and
+run it against the running code; nothing is installed or deployed:
+
+```bash
+python -c "import urllib.request; urllib.request.urlretrieve('https://raw.githubusercontent.com/Git-me-Harish/Novera-AI/<commit>/backend/scripts/tenancy_inventory.py', '/tmp/tenancy_inventory.py')"
+cd /app && PYTHONPATH=/app python /tmp/tenancy_inventory.py > /tmp/tenancy-inventory.json; echo "exit $?"
+```
+
+Checks that need a table or column the running release does not have yet
+are listed under `not_applicable` instead of failing the run.
+
 It runs in a read-only transaction and prints counts per organization,
 consistency checks and a comparison of stored files with documents. It
 prints no names, emails, file names or document text; `--show-names` adds

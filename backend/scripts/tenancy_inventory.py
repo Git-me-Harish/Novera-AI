@@ -124,52 +124,81 @@ def _key(value) -> str:
     return "none" if value is None else str(value)
 
 
+class _Reader:
+    """Runs each query in its own savepoint. A query that needs a table or
+    column this database does not have yet (an older release) is recorded
+    under ``not_applicable`` instead of ending the whole report."""
+
+    def __init__(self, db):
+        self.db = db
+        self.not_applicable: list[str] = []
+
+    async def rows(self, label: str, sql: str, params: dict | None = None):
+        from sqlalchemy.exc import DBAPIError
+
+        try:
+            async with self.db.begin_nested():
+                return (await self.db.execute(text(sql), params or {})).all()
+        except DBAPIError as exc:
+            if "does not exist" not in str(exc.orig):
+                raise
+            self.not_applicable.append(label)
+            return None
+
+
 async def _collect(db, show_names: bool) -> dict:
     await db.execute(text("SET TRANSACTION READ ONLY"))
     await db.execute(text("SET LOCAL statement_timeout = '60s'"))
+    read = _Reader(db)
 
     revision = (await db.execute(text("SELECT string_agg(version_num, ',') FROM alembic_version"))).scalar()
     orgs = (await db.execute(text(
-        "SELECT id, name, is_active, suspended_at IS NOT NULL, created_at FROM organizations ORDER BY created_at"
+        "SELECT id, name, is_active, created_at FROM organizations ORDER BY created_at"
     ))).all()
+    suspended = {org_id for (org_id,) in (await read.rows(
+        "suspended", "SELECT id FROM organizations WHERE suspended_at IS NOT NULL") or [])}
 
     per_org: dict[str, dict] = defaultdict(dict)
-    for org_id, name, active, suspended, created in orgs:
+    for org_id, name, active, created in orgs:
         entry = per_org[_key(org_id)]
-        entry.update({"is_default": name == "default", "active": bool(active), "suspended": bool(suspended),
+        entry.update({"is_default": name == "default", "active": bool(active), "suspended": org_id in suspended,
                       "created": created.date().isoformat() if created else None})
         if show_names:
             entry["name"] = name
     for label, sql in PER_ORG_COUNTS.items():
-        for org_id, count in (await db.execute(text(sql))).all():
+        for org_id, count in (await read.rows(label, sql) or []):
             per_org[_key(org_id)][label] = int(count)
-    for org_id, role, count in (await db.execute(text(
-        "SELECT organization_id, role, count(*) FROM users GROUP BY 1, 2"
-    ))).all():
+    for org_id, role, count in (await read.rows(
+        "people_by_role", "SELECT organization_id, role, count(*) FROM users GROUP BY 1, 2"
+    ) or []):
         per_org[_key(org_id)].setdefault("people_by_role", {})[role] = int(count)
-    for org_id, provider, model, dims, count in (await db.execute(text(
+    for org_id, provider, model, dims, count in (await read.rows("embedding_models",
         """SELECT d.organization_id, c.embedding_provider, c.embedding_model, c.embedding_dimensions, count(*)
            FROM chunks c JOIN documents d ON d.id = c.document_id
            WHERE c.embedding IS NOT NULL GROUP BY 1, 2, 3, 4"""
-    ))).all():
+    ) or []):
         per_org[_key(org_id)].setdefault("embedding_models", {})[f"{provider}:{model}@{dims}"] = int(count)
-    for org_id, status, count in (await db.execute(text(
-        "SELECT organization_id, status, count(*) FROM documents GROUP BY 1, 2"
-    ))).all():
+    for org_id, status, count in (await read.rows(
+        "documents_by_status", "SELECT organization_id, status, count(*) FROM documents GROUP BY 1, 2"
+    ) or []):
         per_org[_key(org_id)].setdefault("documents_by_status", {})[status] = int(count)
 
     platform_accounts = {
-        _key(org_id): int(count) for org_id, count in (await db.execute(text(
+        _key(org_id): int(count) for org_id, count in (await read.rows("platform_accounts",
             "SELECT organization_id, count(*) FROM users WHERE role = 'super_admin' GROUP BY 1"
-        ))).all()
+        ) or [])
     }
-    checks = {name: int((await db.execute(text(sql))).scalar() or 0) for name, sql in CONSISTENCY_CHECKS.items()}
+    checks = {}
+    for name, sql in CONSISTENCY_CHECKS.items():
+        result = await read.rows(name, sql)
+        if result is not None:
+            checks[name] = int(result[0][0] or 0)
     sizes = {}
     for table in TABLES:
-        rows, size = (await db.execute(text(
-            f"SELECT (SELECT count(*) FROM {table}), pg_total_relation_size('{table}')"
-        ))).one()
-        sizes[table] = {"rows": int(rows), "bytes": int(size)}
+        result = await read.rows(f"table:{table}",
+                                 f"SELECT (SELECT count(*) FROM {table}), pg_total_relation_size('{table}')")
+        if result is not None:
+            sizes[table] = {"rows": int(result[0][0]), "bytes": int(result[0][1])}
 
     documents = (await db.execute(text(
         "SELECT d.id, d.organization_id, d.file_path FROM documents d"
@@ -187,6 +216,7 @@ async def _collect(db, show_names: bool) -> dict:
         "per_organization": dict(per_org),
         "consistency_checks": checks,
         "consistency_problems": sum(1 for v in checks.values() if v),
+        "not_applicable": read.not_applicable,
         "tables": sizes,
         "_documents": documents,
         "_user_orgs": user_orgs,
