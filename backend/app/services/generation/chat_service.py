@@ -103,16 +103,17 @@ class ChatService:
 
         # A caller-supplied conversation id is untrusted: its history is fed
         # into the prompt, so another user's id would leak their messages.
-        # Lookups are scoped to tenant AND owner. An id that exists but is not
-        # visible (another user, another tenant, or deleted) is a 404; an id
-        # that does not exist at all starts a fresh conversation.
+        # Lookups are scoped to tenant AND owner, and any id the caller does
+        # not own is a 404, whether it belongs to someone else, was deleted,
+        # or never existed: the answer must not reveal which. A new
+        # conversation starts only when no id is sent.
         conversation = None
         if conversation_id:
             conversation = await store.get_owned(
                 db, conversation_id, organization_id=organization_id, user_id=user_id
             )
-            if conversation is None and await store.exists_for_other_owner(db, conversation_id):
-                logger.warning("Rejected access to a conversation not visible to this user")
+            if conversation is None:
+                logger.warning("Rejected a conversation id this user does not own")
                 raise ConversationAccessError(conversation_id)
 
         # Resolve the tenant's model chain once; every generation in this

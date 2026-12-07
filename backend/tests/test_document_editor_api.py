@@ -6,6 +6,7 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
+from tests.auth_override import authorize_as
 from app.api.dependencies.auth import get_current_admin_user
 from app.api.endpoints import document_editor
 from app.db.session import get_db
@@ -72,6 +73,7 @@ def api(monkeypatch):
     monkeypatch.setattr(document_editor.document_viewer_service, "get_document_info", fake_info)
     app.dependency_overrides[get_db] = fake_db
     app.dependency_overrides[get_current_admin_user] = lambda: admin
+    authorize_as(app, admin)
     client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t")
     yield client, document, session
     app.dependency_overrides.clear()

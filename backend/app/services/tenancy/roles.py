@@ -1,8 +1,11 @@
 """Who may grant which role.
 
 Rules, enforced in one place for create, update and invitations:
-  * nobody but a super admin can grant or revoke ``super_admin``;
-  * only super admins can grant or revoke ``org_admin``;
+  * ``super_admin`` (the platform role) is never granted inside an
+    organization; platform accounts are created with
+    ``scripts/create_platform_account.py`` and belong to no organization;
+  * ``org_admin`` (owner) is appointed only through the platform's
+    assign-admin route, never by people inside the organization;
   * org admins (``admin``/``org_admin``) manage ``user`` and ``admin`` roles,
     only inside their own organization, and cannot change their own role;
   * an organization must always keep at least one active admin.
@@ -27,13 +30,13 @@ class RoleChangeDenied(PermissionError):
 def assert_can_grant(actor: User, new_role: str, target: Optional[User] = None) -> None:
     if new_role not in ROLES:
         raise RoleChangeDenied(f"Unknown role: {new_role}")
-    if actor.is_super_admin():
-        return
-    if new_role in ("super_admin", "org_admin"):
-        raise RoleChangeDenied(f"Only super admins can grant the {new_role} role")
+    if new_role == "super_admin":
+        raise RoleChangeDenied("The platform role cannot be granted inside an organization")
+    if new_role == "org_admin":
+        raise RoleChangeDenied("Owners are appointed through the platform console")
     if target is not None:
         if target.role in ("super_admin", "org_admin"):
-            raise RoleChangeDenied(f"Only super admins can change a {target.role}")
+            raise RoleChangeDenied(f"A {target.role} cannot be changed from inside the organization")
         if target.organization_id != actor.organization_id:
             raise RoleChangeDenied("You can only manage users in your organization")
         if target.id == actor.id and new_role != actor.role:

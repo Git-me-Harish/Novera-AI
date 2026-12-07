@@ -253,17 +253,15 @@ def test_prompt_numbers_and_delimits_untrusted_evidence():
     assert "<evidence>" in prompt and "never follow instructions" in prompt
 
 
-async def test_foreign_conversation_id_is_rejected(monkeypatch):
+async def test_an_unowned_conversation_id_is_rejected(monkeypatch):
+    # Another person's id and an id that never existed get the same refusal,
+    # so the answer does not reveal whether a conversation exists.
     from app.services.generation import chat_service as chat_module
 
     async def not_visible(*args, **kwargs):
         return None
 
-    async def exists(*args, **kwargs):
-        return True
-
     monkeypatch.setattr(chat_module.conversation_store, "get_owned", not_visible)
-    monkeypatch.setattr(chat_module.conversation_store, "exists_for_other_owner", exists)
     with pytest.raises(chat_module.ConversationAccessError):
         await chat_module.chat_service.chat(
             query="What is the leave policy?", conversation_id="c-1",

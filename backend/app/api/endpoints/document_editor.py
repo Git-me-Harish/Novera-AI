@@ -15,6 +15,7 @@ from loguru import logger
 
 from app.db.session import get_db
 from app.models.user import User
+from app.api.dependencies.authorization import tenant_of
 from app.api.dependencies.auth import get_current_admin_user
 from app.services.document_editing.chunk_editor import chunk_editor_service
 from app.services.document_editing.document_viewer import document_viewer_service
@@ -253,6 +254,7 @@ async def get_document_chunks(
     chunks = await chunk_editor_service.get_document_chunks(
         document_id,
         db,
+        organization_id=tenant_of(current_user),
         include_edit_info=True
     )
     
@@ -270,11 +272,14 @@ async def get_text_preview(
     Get text preview for text-based documents.
     Available to all authenticated users.
     """
+    organization_id = tenant_of(current_user)
+    if await document_viewer_service.get_document_info(document_id, db, organization_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
     preview = await document_viewer_service.get_text_preview(
         document_id,
         db,
         max_chars=max_chars,
-        organization_id=current_user.organization_id,
+        organization_id=organization_id,
     )
     
     if not preview:
@@ -341,6 +346,7 @@ async def edit_chunk(
         new_content=request.new_content,
         edited_by=admin.id,
         db=db,
+        organization_id=tenant_of(admin),
         metadata=request.metadata
     )
     
@@ -371,7 +377,8 @@ async def batch_edit_chunks(
     results = await chunk_editor_service.batch_edit_chunks(
         edits=request.edits,
         edited_by=admin.id,
-        db=db
+        db=db,
+        organization_id=tenant_of(admin),
     )
     
     logger.info(f"Admin {admin.email} batch edited {results['successful']} chunks")
@@ -391,7 +398,7 @@ async def revert_chunk(
     ADMIN ONLY.
     """
     await _assert_chunk_access(chunk_id, db, admin)
-    success, error = await chunk_editor_service.revert_chunk(chunk_id, db)
+    success, error = await chunk_editor_service.revert_chunk(chunk_id, db, organization_id=tenant_of(admin))
     
     if not success:
         raise HTTPException(
@@ -417,7 +424,7 @@ async def delete_chunk(
     ADMIN ONLY - use with caution.
     """
     await _assert_chunk_access(chunk_id, db, admin)
-    success, error = await chunk_editor_service.delete_chunk(chunk_id, db)
+    success, error = await chunk_editor_service.delete_chunk(chunk_id, db, organization_id=tenant_of(admin))
     
     if not success:
         raise HTTPException(
@@ -446,6 +453,7 @@ async def get_chunk_history(
     history = await chunk_editor_service.get_chunk_edit_history(
         chunk_id,
         db,
+        organization_id=tenant_of(current_user),
         limit=limit
     )
     
@@ -464,7 +472,7 @@ async def get_document_edit_stats(
     """
     if not await document_viewer_service.get_document_info(document_id, db, current_user.organization_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
-    stats = await chunk_editor_service.get_document_edit_stats(document_id, db)
+    stats = await chunk_editor_service.get_document_edit_stats(document_id, db, organization_id=tenant_of(current_user))
     
     return DocumentEditStatsResponse(**stats)
 

@@ -1,19 +1,18 @@
 """Every API route and who may call it.
 
-This registry is the single list of routes and their access rules. The test
-suite fails when a route exists without an entry, when an entry names a
-route that no longer exists, or when a route's dependencies disagree with
-its entry. A new route therefore cannot ship without someone deciding who
-may call it.
+This registry is enforced: ``enforce_route_policy``
+(app/api/dependencies/authorization.py) runs before every route, looks the
+route up here and refuses the request unless the caller's role holds the
+entry's permission. A route without an entry is refused outright.
 
-Stage 6a records the rules as they are enforced today. Each entry also
-names the permission that stage 6b will enforce through one central check,
-and the open findings (from the Phase 6 audit) that still apply to the
-route. Tests marked for a finding are expected to fail until that finding is
-fixed; when one starts passing, remove the finding from the entry.
+The test suite fails when a route exists without an entry, when an entry
+names a route that no longer exists, or when a route's dependencies disagree
+with its entry. A new route therefore cannot ship without someone deciding
+who may call it.
 
-Nothing here changes behaviour yet: the application does not read this
-module at request time.
+``findings`` names open findings from the Phase 6 audit that still apply to
+a route. Tests pinned to a finding are expected to fail until it is fixed;
+when one starts passing, remove the finding here.
 """
 from __future__ import annotations
 
@@ -65,9 +64,7 @@ ACCOUNT_PERMISSION = "account.self"
 
 # Findings from the Phase 6 audit that tests pin on routes.
 FINDINGS = {
-    "F1": "Platform account reaches other organizations' data through tenant routes",
     "F12": "Detailed health check is public",
-    "F18": "Chat starts a new conversation for an unknown id but refuses another person's id",
 }
 
 
@@ -130,10 +127,10 @@ ROUTE_POLICIES: dict[str, RoutePolicy] = {
     # ── documents ───────────────────────────────────────────────────────────
     f"POST {V1}/documents/upload": _tenant("documents.write"),
     f"POST {V1}/documents/upload-multiple": _tenant("documents.write"),
-    f"GET {V1}/documents": _tenant("documents.read", "F1"),
-    f"GET {V1}/documents/{{document_id}}/status": _tenant("documents.read", "F1"),
-    f"DELETE {V1}/documents/{{document_id}}": _tenant("documents.write", "F1"),
-    f"POST {V1}/documents/{{document_id}}/reprocess": _tenant("documents.write", "F1"),
+    f"GET {V1}/documents": _tenant("documents.read"),
+    f"GET {V1}/documents/{{document_id}}/status": _tenant("documents.read"),
+    f"DELETE {V1}/documents/{{document_id}}": _tenant("documents.write"),
+    f"POST {V1}/documents/{{document_id}}/reprocess": _tenant("documents.write"),
     f"GET {V1}/documents/{{document_id}}/info": _tenant("documents.read"),
     f"PATCH {V1}/documents/{{document_id}}": _tenant("documents.write"),
     f"GET {V1}/documents/{{document_id}}/chunks": _tenant("documents.read"),
@@ -190,15 +187,15 @@ ROUTE_POLICIES: dict[str, RoutePolicy] = {
     f"GET {V1}/admin/customization/export": _tenant("settings.branding"),
 
     # ── members and administration ──────────────────────────────────────────
-    f"GET {V1}/admin/users": _tenant("members.manage", "F1"),
+    f"GET {V1}/admin/users": _tenant("members.manage"),
     f"GET {V1}/admin/users/stats": _tenant("members.manage"),
     f"POST {V1}/admin/users": _tenant("members.manage"),
-    f"GET {V1}/admin/users/{{user_id}}": _tenant("members.manage", "F1"),
-    f"PUT {V1}/admin/users/{{user_id}}": _tenant("roles.assign", "F1"),
-    f"DELETE {V1}/admin/users/{{user_id}}": _tenant("members.manage", "F1"),
-    f"POST {V1}/admin/users/{{user_id}}/reset-password": _tenant("members.manage", "F1"),
+    f"GET {V1}/admin/users/{{user_id}}": _tenant("members.manage"),
+    f"PUT {V1}/admin/users/{{user_id}}": _tenant("roles.assign"),
+    f"DELETE {V1}/admin/users/{{user_id}}": _tenant("members.manage"),
+    f"POST {V1}/admin/users/{{user_id}}/reset-password": _tenant("members.manage"),
     f"GET {V1}/admin/stats/system": _tenant("usage.read"),
-    f"GET {V1}/admin/documents": _tenant("documents.read", "F1"),
+    f"GET {V1}/admin/documents": _tenant("documents.read"),
     f"GET {V1}/admin/analytics/context": _tenant("usage.read"),
     f"GET {V1}/admin/analytics/retrieval": _tenant("usage.read"),
     f"GET {V1}/admin/conversations/quality": _tenant("usage.read"),

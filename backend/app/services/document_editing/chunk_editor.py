@@ -29,6 +29,8 @@ class ChunkEditorService:
         self,
         document_id: UUID,
         db: AsyncSession,
+        *,
+        organization_id: UUID,
         include_edit_info: bool = True
     ) -> List[Dict[str, Any]]:
         """
@@ -44,7 +46,8 @@ class ChunkEditorService:
         """
         result = await db.execute(
             select(Chunk)
-            .where(Chunk.document_id == document_id)
+            .join(Document, Document.id == Chunk.document_id)
+            .where(Chunk.document_id == document_id, Document.organization_id == organization_id)
             .order_by(Chunk.chunk_index)
         )
         chunks = result.scalars().all()
@@ -54,11 +57,15 @@ class ChunkEditorService:
     async def get_chunk_by_id(
         self,
         chunk_id: UUID,
-        db: AsyncSession
+        db: AsyncSession,
+        *,
+        organization_id: UUID,
     ) -> Optional[Chunk]:
-        """Get a single chunk by ID."""
+        """A chunk of one of the organization's documents; None for anyone else's."""
         result = await db.execute(
-            select(Chunk).where(Chunk.id == chunk_id)
+            select(Chunk)
+            .join(Document, Document.id == Chunk.document_id)
+            .where(Chunk.id == chunk_id, Document.organization_id == organization_id)
         )
         return result.scalar_one_or_none()
     
@@ -68,7 +75,9 @@ class ChunkEditorService:
         new_content: str,
         edited_by: UUID,
         db: AsyncSession,
-        metadata: Optional[Dict[str, Any]] = None
+        metadata: Optional[Dict[str, Any]] = None,
+        *,
+        organization_id: UUID,
     ) -> Tuple[bool, Optional[Dict[str, Any]], Optional[str]]:
         """
         Edit a chunk's content and regenerate its embedding.
@@ -85,7 +94,7 @@ class ChunkEditorService:
         """
         try:
             # Get chunk
-            chunk = await self.get_chunk_by_id(chunk_id, db)
+            chunk = await self.get_chunk_by_id(chunk_id, db, organization_id=organization_id)
             if not chunk:
                 return False, None, "Chunk not found"
             
@@ -162,7 +171,9 @@ class ChunkEditorService:
         self,
         edits: List[Dict[str, Any]],
         edited_by: UUID,
-        db: AsyncSession
+        db: AsyncSession,
+        *,
+        organization_id: UUID,
     ) -> Dict[str, Any]:
         """
         Edit multiple chunks in a batch.
@@ -190,7 +201,8 @@ class ChunkEditorService:
                 chunk_id=chunk_id,
                 new_content=new_content,
                 edited_by=edited_by,
-                db=db
+                db=db,
+                organization_id=organization_id,
             )
             
             if success:
@@ -207,7 +219,9 @@ class ChunkEditorService:
     async def revert_chunk(
         self,
         chunk_id: UUID,
-        db: AsyncSession
+        db: AsyncSession,
+        *,
+        organization_id: UUID,
     ) -> Tuple[bool, Optional[str]]:
         """
         Revert a chunk to its original content.
@@ -220,7 +234,7 @@ class ChunkEditorService:
             Tuple of (success, error_message)
         """
         try:
-            chunk = await self.get_chunk_by_id(chunk_id, db)
+            chunk = await self.get_chunk_by_id(chunk_id, db, organization_id=organization_id)
             if not chunk:
                 return False, "Chunk not found"
             
@@ -263,6 +277,8 @@ class ChunkEditorService:
         self,
         chunk_id: UUID,
         db: AsyncSession,
+        *,
+        organization_id: UUID,
         limit: int = 10
     ) -> List[Dict[str, Any]]:
         """
@@ -280,8 +296,9 @@ class ChunkEditorService:
 
         result = await db.execute(
             select(ChunkEditHistory, User.full_name, User.email)
+            .join(Document, Document.id == ChunkEditHistory.document_id)
             .outerjoin(User, User.id == ChunkEditHistory.edited_by)
-            .where(ChunkEditHistory.chunk_id == chunk_id)
+            .where(ChunkEditHistory.chunk_id == chunk_id, Document.organization_id == organization_id)
             .order_by(ChunkEditHistory.edited_at.desc())
             .limit(limit)
         )
@@ -305,7 +322,9 @@ class ChunkEditorService:
     async def get_document_edit_stats(
         self,
         document_id: UUID,
-        db: AsyncSession
+        db: AsyncSession,
+        *,
+        organization_id: UUID,
     ) -> Dict[str, Any]:
         """
         Get editing statistics for a document.
@@ -318,7 +337,13 @@ class ChunkEditorService:
             Statistics dictionary
         """
         from sqlalchemy import func
-        
+
+        owned = (await db.execute(select(Document.id).where(
+            Document.id == document_id, Document.organization_id == organization_id
+        ))).scalar_one_or_none()
+        if owned is None:
+            raise LookupError("Document not found")
+
         # Total chunks
         total_result = await db.execute(
             select(func.count())
@@ -373,7 +398,9 @@ class ChunkEditorService:
     async def delete_chunk(
         self,
         chunk_id: UUID,
-        db: AsyncSession
+        db: AsyncSession,
+        *,
+        organization_id: UUID,
     ) -> Tuple[bool, Optional[str]]:
         """
         Delete a chunk (admin only operation).
@@ -386,7 +413,7 @@ class ChunkEditorService:
             Tuple of (success, error_message)
         """
         try:
-            chunk = await self.get_chunk_by_id(chunk_id, db)
+            chunk = await self.get_chunk_by_id(chunk_id, db, organization_id=organization_id)
             if not chunk:
                 return False, "Chunk not found"
             

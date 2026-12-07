@@ -14,28 +14,28 @@ export const ROLE_LABEL: Record<string, string> = {
 export const ROLE_HINT: Record<string, string> = {
   user: 'Asks questions and reads documents.',
   admin: 'Also uploads documents and manages members, models and branding.',
-  org_admin: 'An administrator only the platform operator can appoint or remove.',
+  org_admin: 'The owner, appointed or removed through the platform console.',
 };
 
 interface Person { id: string; role: string }
 
-export const isSuper = (actor?: Person | null) => actor?.role === 'super_admin';
-
-/** Roles the actor may hand out (create, invite, change). */
-export function grantableRoles(actor?: Person | null): Role[] {
-  return isSuper(actor) ? ['user', 'admin', 'org_admin'] : ['user', 'admin'];
+/**
+ * Roles an organization administrator may hand out (create, invite, change).
+ * Owners are appointed through the platform console; the platform role is
+ * never granted inside an organization.
+ */
+export function grantableRoles(_actor?: Person | null): Role[] {
+  return ['user', 'admin'];
 }
 
 /** May the actor change this member's role, status or account? */
 export function canManage(actor: Person | null | undefined, target: Person): boolean {
   if (!actor || actor.id === target.id) return false;
-  if (isSuper(actor)) return true;
   return target.role !== 'org_admin' && target.role !== 'super_admin';
 }
 
-/** Mirrors the reset-password endpoint: org owners only by a super admin. */
+/** Mirrors the reset-password endpoint: an owner's password is changed only by the owner. */
 export function canResetPassword(actor: Person | null | undefined, target: Person): boolean {
   if (!actor || actor.id === target.id) return false;
-  if (isSuper(actor)) return true;
   return target.role !== 'org_admin' && target.role !== 'super_admin';
 }

@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, validator
 from app.api.dependencies.auth import get_current_user
 from app.services.tenancy import audit, lifecycle
 from app.services.tenancy.audit import Action
+from app.services.tenancy.roles import RoleChangeDenied, assert_keeps_an_admin
 from app.services.tenancy.limits import OrgLimitOverrides, effective_limits, invalidate as invalidate_limits
 
 router = APIRouter()
@@ -660,6 +661,11 @@ async def revoke_organization_admin(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="User is not an organization admin"
         )
+    try:
+        # The platform may not leave an organization without anyone to run it either.
+        await assert_keeps_an_admin(db, user, new_role="user")
+    except RoleChangeDenied as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
 
     audit.record(db, Action.USER_ROLE_CHANGED, actor=super_admin, organization_id=organization_id,
                  target_type="user", target_id=user.id, details={"from": user.role, "to": "user"},

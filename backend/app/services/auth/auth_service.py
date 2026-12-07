@@ -51,7 +51,8 @@ class AuthService:
             full_name: Full name (optional)
             ip_address: IP address of requester
             db: Database session
-            organization_id: Organization to assign user to (optional, defaults to 'default')
+            organization_id: Organization the person joins. Required: there is no
+                default organization to fall back to.
             
         Returns:
             Tuple of (success, user, error_message)
@@ -81,18 +82,10 @@ class AuthService:
         if result.scalar_one_or_none():
             return False, None, "Username already taken"
         
-        # ORGANIZATION ASSIGNMENT: Get or create default organization
+        # Every person belongs to an organization chosen by the caller (an
+        # invitation, or a new self-serve organization). Never a fallback.
         if organization_id is None:
-            # Get default organization
-            org_result = await db.execute(
-                select(Organization).where(Organization.name == "default")
-            )
-            default_org = org_result.scalar_one_or_none()
-            
-            if not default_org:
-                return False, None, "Default organization not found. Please contact administrator."
-            
-            organization_id = default_org.id
+            return False, None, "An organization is required to register"
         else:
             # Verify organization exists
             org_result = await db.execute(

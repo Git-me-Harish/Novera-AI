@@ -157,16 +157,6 @@ class ConversationStore:
             conditions.append(Conversation.deleted_at.is_(None))
         return (await db.execute(select(Conversation).where(*conditions))).scalar_one_or_none()
 
-    async def exists_for_other_owner(self, db: AsyncSession, conversation_id: Any) -> bool:
-        """True when the id exists but is not visible to the caller (for 404-vs-new decisions)."""
-        try:
-            cid = _uuid(conversation_id)
-        except (ValueError, TypeError):
-            return False
-        return (await db.execute(
-            select(func.count()).select_from(Conversation).where(Conversation.id == cid)
-        )).scalar_one() > 0
-
     # ── writes ───────────────────────────────────────────────────────────────
 
     async def create(
@@ -501,9 +491,6 @@ class InMemoryConversationStore:
                         include_deleted: bool = False):
         conv = self._conversations.get(_uuid(conversation_id))
         return conv if conv and conv.user_id == str(user_id) else None
-
-    async def exists_for_other_owner(self, db, conversation_id) -> bool:
-        return False
 
     async def create(self, db, *, organization_id, user_id, first_question: str = "",
                      metadata: Optional[dict] = None):

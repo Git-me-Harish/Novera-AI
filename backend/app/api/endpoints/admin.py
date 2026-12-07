@@ -13,6 +13,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies.auth import get_current_admin_user
+from app.api.dependencies.authorization import tenant_of
 from app.core.security import get_password_hash, validate_email, validate_password_strength
 from app.db.session import get_db
 from app.models.document import Document
@@ -90,11 +91,8 @@ async def list_users(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin_user),
 ):
-    """List users scoped to the admin's organization (global for super admins)."""
-    query = select(User)
-
-    if admin.is_org_admin() and not admin.is_super_admin():
-        query = query.where(User.organization_id == admin.organization_id)
+    """List the people in the administrator's organization."""
+    query = select(User).where(User.organization_id == tenant_of(admin))
 
     if role:
         query = query.where(User.role == role)
@@ -146,13 +144,12 @@ async def get_user_stats(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin_user),
 ):
-    """User statistics, org-scoped for org admins."""
+    """User statistics for the administrator's organization."""
     base = select(func.count()).select_from(User)
+    organization_id = tenant_of(admin)
 
     def _org_filter(q):
-        if admin.is_org_admin() and not admin.is_super_admin():
-            return q.where(User.organization_id == admin.organization_id)
-        return q
+        return q.where(User.organization_id == organization_id)
 
     total = (await db.execute(_org_filter(base))).scalar()
     active = (await db.execute(_org_filter(base.where(User.is_active == True)))).scalar()
@@ -171,17 +168,23 @@ async def get_user_stats(
 async def _managed_user(db: AsyncSession, admin: User, user_id: UUID) -> User:
     """Load a user the admin may manage.
 
-    Org admins only see their own organization, and nobody below super admin
-    can manage a super admin. Out-of-scope users are reported as missing so
-    the endpoint is not an existence oracle across tenants.
+    Only people in the administrator's own organization. Anyone else,
+    including platform accounts, is reported as missing so the endpoint is
+    not an existence oracle across organizations.
     """
-    user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
-    if user is None:
+    user = (await db.execute(select(User).where(
+        User.id == user_id, User.organization_id == tenant_of(admin)
+    ))).scalar_one_or_none()
+    if user is None or user.role == "super_admin":
         raise HTTPException(status_code=404, detail="User not found")
-    if not admin.is_super_admin():
-        if user.organization_id != admin.organization_id or user.role == "super_admin":
-            raise HTTPException(status_code=404, detail="User not found")
     return user
+
+
+def _refuse_if_owner(admin: User, user: User) -> None:
+    """Administrators may not change, deactivate or delete the owner: that is
+    done through the platform console (the owner may still edit themselves)."""
+    if user.role == "org_admin" and user.id != admin.id:
+        raise HTTPException(status_code=403, detail="The owner is managed through the platform console")
 
 
 def _quota_error(exc: QuotaExceeded) -> HTTPException:
@@ -255,13 +258,15 @@ async def get_user_details(
 
     doc_count = (
         await db.execute(
-            select(func.count()).select_from(Document).where(Document.uploaded_by == user_id)
+            select(func.count()).select_from(Document).where(
+                Document.uploaded_by == user_id, Document.organization_id == user.organization_id)
         )
     ).scalar()
 
     recent_docs = (
         await db.execute(
-            select(Document).where(Document.uploaded_by == user_id)
+            select(Document).where(Document.uploaded_by == user_id,
+                                   Document.organization_id == user.organization_id)
             .order_by(Document.upload_date.desc()).limit(5)
         )
     ).scalars().all()
@@ -290,6 +295,7 @@ async def update_user(
     admin: User = Depends(get_current_admin_user),
 ):
     user = await _managed_user(db, admin, user_id)
+    _refuse_if_owner(admin, user)
     try:
         if request.role is not None and request.role != user.role:
             # Previously super_admin could be granted by any org admin.
@@ -355,6 +361,7 @@ async def delete_user(
     user = await _managed_user(db, admin, user_id)
     if user_id == admin.id:
         raise HTTPException(status_code=400, detail="Cannot delete your own account")
+    _refuse_if_owner(admin, user)
     try:
         await assert_keeps_an_admin(db, user, deleting=True)
     except RoleChangeDenied as exc:
@@ -398,8 +405,10 @@ async def reset_user_password(
     if not password:
         raise HTTPException(status_code=422, detail="new_password is required")
     user = await _managed_user(db, admin, user_id)
-    if user.role in ("org_admin",) and not admin.is_super_admin() and user.id != admin.id:
-        raise HTTPException(status_code=403, detail="Only super admins can reset an organization admin's password")
+    if user.role == "org_admin" and user.id != admin.id:
+        # Setting someone's password is signing in as them: an owner's account
+        # is recovered by the owner, through "Forgot password".
+        raise HTTPException(status_code=403, detail="An owner's password can only be changed by the owner")
     is_valid, error_msg = validate_password_strength(password)
     if not is_valid:
         raise HTTPException(status_code=400, detail=error_msg)
@@ -423,17 +432,14 @@ async def get_system_stats(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin_user),
 ):
-    """System-wide statistics, org-scoped for org admins."""
+    """Statistics for the administrator's organization."""
+    organization_id = tenant_of(admin)
 
     def _ou(q):
-        if admin.is_org_admin() and not admin.is_super_admin():
-            return q.where(User.organization_id == admin.organization_id)
-        return q
+        return q.where(User.organization_id == organization_id)
 
     def _od(q):
-        if admin.is_org_admin() and not admin.is_super_admin():
-            return q.where(Document.organization_id == admin.organization_id)
-        return q
+        return q.where(Document.organization_id == organization_id)
 
     total_users = (await db.execute(_ou(select(func.count()).select_from(User)))).scalar()
     total_docs = (await db.execute(_od(select(func.count()).select_from(Document)))).scalar()
@@ -442,9 +448,8 @@ async def get_system_stats(
     ).scalar() or 0
 
     from app.models.document import Chunk
-    chunk_q = select(func.count()).select_from(Chunk)
-    if admin.is_org_admin() and not admin.is_super_admin():
-        chunk_q = chunk_q.join(Document).where(Document.organization_id == admin.organization_id)
+    chunk_q = select(func.count()).select_from(Chunk).join(Document).where(
+        Document.organization_id == organization_id)
     total_chunks = (await db.execute(chunk_q)).scalar()
 
     return SystemStatsResponse(
@@ -466,9 +471,7 @@ async def list_all_documents(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(get_current_admin_user),
 ):
-    query = select(Document)
-    if admin.is_org_admin() and not admin.is_super_admin():
-        query = query.where(Document.organization_id == admin.organization_id)
+    query = select(Document).where(Document.organization_id == tenant_of(admin))
     if doc_type:
         query = query.where(Document.doc_type == doc_type)
     if status:

@@ -12,7 +12,7 @@ import {
 import { evaluationState, handleEvaluation, type EvalMockState } from './mock-evaluation';
 
 export interface MockOptions {
-  role?: 'admin' | 'member';
+  role?: 'admin' | 'member' | 'platform';
   signedOut?: boolean;
   theme?: unknown;
   registrationMode?: 'invite_only' | 'self_serve' | 'disabled';
@@ -60,7 +60,7 @@ const json = (route: Route, body: unknown, status = 200) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
 export async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState> {
-  const user = options.role === 'member' ? USERS.member : USERS.admin;
+  const user = options.role === 'member' ? USERS.member : options.role === 'platform' ? USERS.platform : USERS.admin;
   const state: MockState = {
     unhandled: [],
     savedThemes: [],

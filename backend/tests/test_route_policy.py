@@ -91,3 +91,62 @@ def test_dependencies_match_the_policy(key):
     if policy.access is rp.Access.DEVELOPMENT and not policy.conditional:
         names = {getattr(c, "__name__", "") for c in calls}
         assert "_require_debug_mode" in names, f"{key} is declared development-only but has no guard"
+
+
+# ── the registry is enforced ────────────────────────────────────────────────
+
+@pytest.mark.parametrize("key", sorted(ROUTES))
+def test_every_route_runs_the_central_check(key):
+    from app.api.dependencies.authorization import enforce_route_policy
+
+    first = ROUTES[key].dependant.dependencies[0].call
+    assert first is enforce_route_policy, f"{key} does not run the access check first"
+
+
+def test_roles_hold_only_catalogue_permissions():
+    from app.core.permissions import ROLE_PERMISSIONS
+
+    catalogue = rp.TENANT_PERMISSIONS | rp.PLATFORM_PERMISSIONS | {rp.ACCOUNT_PERMISSION}
+    for role, permissions in ROLE_PERMISSIONS.items():
+        assert permissions <= catalogue, f"{role}: {sorted(permissions - catalogue)}"
+
+
+def test_the_platform_role_holds_no_tenant_permission():
+    from app.core.permissions import permissions_for
+
+    assert not permissions_for("super_admin") & rp.TENANT_PERMISSIONS
+    for role in ("org_admin", "admin", "user"):
+        assert not permissions_for(role) & rp.PLATFORM_PERMISSIONS, role
+
+
+def test_members_hold_only_member_permissions_and_unknown_roles_hold_nothing():
+    from app.core.permissions import OWNER_ONLY, permissions_for
+
+    assert permissions_for("user") == rp.MEMBER_PERMISSIONS | {rp.ACCOUNT_PERMISSION}
+    assert not permissions_for("admin") & OWNER_ONLY
+    assert OWNER_ONLY <= permissions_for("org_admin")
+    assert permissions_for("auditor") == frozenset() and permissions_for(None) == frozenset()
+
+
+def test_every_tenant_permission_used_by_a_route_is_held_by_an_administrator():
+    from app.core.permissions import permissions_for
+
+    used = {p.permission for p in rp.ROUTE_POLICIES.values() if p.access is rp.Access.TENANT}
+    assert used <= permissions_for("admin"), sorted(used - permissions_for("admin"))
+
+
+async def test_a_route_without_an_entry_is_refused():
+    import httpx
+    from fastapi import Depends, FastAPI
+
+    from app.api.dependencies.authorization import enforce_route_policy
+
+    unreviewed = FastAPI(dependencies=[Depends(enforce_route_policy)])
+
+    @unreviewed.get("/api/v1/nobody-decided-who-may-call-this")
+    async def handler():
+        return {"secret": True}
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=unreviewed), base_url="http://t") as client:
+        response = await client.get("/api/v1/nobody-decided-who-may-call-this")
+    assert response.status_code == 403 and "secret" not in response.text

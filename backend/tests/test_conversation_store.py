@@ -12,8 +12,9 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from sqlalchemy import delete, text, update
+from sqlalchemy import delete, select, text, update
 
+from tests.auth_override import authorize_as
 from app.db.session import AsyncSessionLocal, engine
 from app.models.conversation import Conversation
 from app.models.organization import Organization
@@ -120,7 +121,6 @@ async def test_conversations_are_invisible_across_users_and_tenants(tenants):
     async with AsyncSessionLocal() as db:
         assert await store.get_owned(db, conv.id, organization_id=t.org, user_id=t.bob) is None
         assert await store.get_owned(db, conv.id, organization_id=t.other_org, user_id=t.alice) is None
-        assert await store.exists_for_other_owner(db, conv.id)
         for org, user in ((t.org, t.bob), (t.other_org, t.carol)):
             items, _ = await store.list(db, organization_id=org, user_id=user, q="salary")
             assert items == []
@@ -225,7 +225,7 @@ async def test_soft_delete_restore_and_retention_purge(tenants):
         await db.commit()
         assert await store.purge_deleted(db, older_than=timedelta(days=30)) >= 1
         assert await store.get_owned(db, keep.id, organization_id=t.org, user_id=t.alice)
-        assert not await store.exists_for_other_owner(db, expired.id)
+        assert (await db.execute(select(Conversation).where(Conversation.id == expired.id))).scalar_one_or_none() is None
         stats = await store.owner_stats(db, organization_id=t.org, user_id=t.alice)
     assert stats["total"] == 1 and stats["deleted"] == 0 and stats["messages"] == 1
 
@@ -237,8 +237,9 @@ async def client(tenants):
     from app.api.dependencies.auth import get_current_user
     from app.main import app
 
-    principal = {"user": SimpleNamespace(id=tenants.alice, organization_id=tenants.org)}
+    principal = {"user": SimpleNamespace(id=tenants.alice, organization_id=tenants.org, role="user")}
     app.dependency_overrides[get_current_user] = lambda: principal["user"]
+    authorize_as(app, lambda: principal["user"])
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         yield c, principal
     app.dependency_overrides.clear()
@@ -277,7 +278,7 @@ async def test_api_rename_pin_search_delete_restore(tenants, client):
 async def test_api_hides_other_users_conversations(tenants, client):
     http, principal = client
     conv = await _conversation(tenants)
-    principal["user"] = SimpleNamespace(id=tenants.bob, organization_id=tenants.org)
+    principal["user"] = SimpleNamespace(id=tenants.bob, organization_id=tenants.org, role="user")
     base = f"/api/v1/chat/conversations/{conv.id}"
     for response in (await http.get(base), await http.patch(base, json={"title": "x"}),
                      await http.delete(base), await http.get(f"{base}/export")):

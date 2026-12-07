@@ -17,7 +17,9 @@ def _utcnow() -> datetime:
 
 
 # Role hierarchy constants — add new roles here once
-_ADMIN_ROLES = frozenset({"admin", "org_admin", "super_admin"})
+# Organization administrators. The platform role (super_admin) is not one:
+# platform staff hold no permission inside any organization (Phase 6, D1).
+_ADMIN_ROLES = frozenset({"admin", "org_admin"})
 _ORG_ADMIN_ROLES = frozenset({"admin", "org_admin"})
 
 
