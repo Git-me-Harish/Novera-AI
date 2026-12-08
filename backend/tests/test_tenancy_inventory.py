@@ -71,3 +71,15 @@ async def test_its_transaction_cannot_write(world, tmp_path, monkeypatch):
         name = (await db.execute(text("SELECT display_name FROM organizations WHERE id = :id"),
                                  {"id": world.acme.org.id})).scalar_one()
     assert name == world.acme.org.display_name
+
+
+async def test_an_older_schema_is_reported_not_fatal(world, tmp_path, monkeypatch):
+    # Production can be a release behind: a table this code knows may not exist there yet.
+    older = dict(tenancy_inventory.CONSISTENCY_CHECKS)
+    older["needs_a_future_table"] = "SELECT count(*) FROM table_from_a_later_release"
+    monkeypatch.setattr(tenancy_inventory, "CONSISTENCY_CHECKS", older)
+    monkeypatch.setattr(tenancy_inventory, "TABLES", [*tenancy_inventory.TABLES, "table_from_a_later_release"])
+    report = await tenancy_inventory.run(show_names=False, upload_dir=str(tmp_path))
+    assert set(report["not_applicable"]) == {"needs_a_future_table", "table:table_from_a_later_release"}
+    assert "needs_a_future_table" not in report["consistency_checks"]
+    assert report["per_organization"][str(world.birch.org.id)]["documents"] == 1
