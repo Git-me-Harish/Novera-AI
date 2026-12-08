@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.dependencies.authorization import tenant_of
 from app.api.dependencies.auth import get_current_org_admin
 from app.core.config import settings
 from app.db.session import get_db
@@ -57,15 +58,11 @@ class ProbeInput(BaseModel):
 async def _target_org(
     user: User, organization_id: Optional[UUID], db: AsyncSession
 ) -> Organization:
-    """Org admins act on their own org; super admins must name one."""
-    if user.is_super_admin():
-        org_id = organization_id or user.organization_id
-    else:
-        if organization_id and organization_id != user.organization_id:
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "Cannot manage another organization")
-        org_id = user.organization_id
-    if not org_id:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "organization_id is required")
+    """The caller's own organization. An ``organization_id`` sent by the client
+    is accepted only when it names that same organization."""
+    org_id = tenant_of(user)
+    if organization_id and organization_id != org_id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Cannot manage another organization")
     org = (await db.execute(select(Organization).where(Organization.id == org_id))).scalar_one_or_none()
     if org is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")

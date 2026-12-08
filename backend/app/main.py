@@ -19,7 +19,7 @@ import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -32,6 +32,7 @@ from loguru import logger
 from app.core.config import settings
 from app.core.redis_manager import redis_manager
 from app.db.session import init_db, close_db
+from app.api.dependencies.authorization import enforce_route_policy
 from app.api.endpoints import (
     health, documents, auth, chat, search,
     admin, document_editor, customization, organization, ai_settings,
@@ -144,6 +145,8 @@ app = FastAPI(
     redoc_url="/api/redoc" if settings.debug else None,
     openapi_url="/api/openapi.json" if settings.debug else None,
     lifespan=lifespan,
+    # Every route is checked against app/api/route_policy.py before it runs.
+    dependencies=[Depends(enforce_route_policy)],
 )
 
 

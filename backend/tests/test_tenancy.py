@@ -124,12 +124,33 @@ async def test_org_admin_cannot_take_over_a_super_admin(world, http):
     assert response.status_code == 404
 
 
-async def test_admin_cannot_demote_or_deactivate_the_last_admin(world, http):
+async def test_the_last_admin_cannot_be_removed(world, http):
+    # Not by the platform: revoking the only owner would leave nobody to run the organization.
+    revoke = await http.post(f"{API}/super-admin/organizations/{world.org.id}/revoke-admin",
+                             headers=_token(world.root), params={"user_id": str(world.admin.id)})
+    assert revoke.status_code == 409 and "at least one active admin" in revoke.text
+    # Not from inside: nobody in the organization can change or deactivate its owner.
+    second = await _make_user(world.org.id, "admin")
+    for change in ({"role": "user"}, {"is_active": False}):
+        response = await http.put(f"{API}/admin/users/{world.admin.id}", headers=_token(second), json=change)
+        assert response.status_code == 403, response.text
+    assert await _role(world.admin.id) == "org_admin"
+
+
+async def test_the_platform_account_cannot_act_inside_an_organization(world, http):
     root = _token(world.root)
-    demote = await http.put(f"{API}/admin/users/{world.admin.id}", headers=root, json={"role": "user"})
-    assert demote.status_code == 403 and "at least one active admin" in demote.text
-    deactivate = await http.put(f"{API}/admin/users/{world.admin.id}", headers=root, json={"is_active": False})
-    assert deactivate.status_code == 403
+    for method, url, body in (
+        ("GET", f"{API}/admin/users", None),
+        ("PUT", f"{API}/admin/users/{world.member.id}", {"is_active": False}),
+        ("POST", f"{API}/admin/users/{world.member.id}/reset-password", {"new_password": "Takeover-Passw0rd!"}),
+        ("GET", f"{API}/documents", None),
+        ("GET", f"{API}/organization/audit-log", None),
+    ):
+        response = await http.request(method, url, headers=root, json=body)
+        assert response.status_code == 403, f"{method} {url}: {response.status_code}"
+    async with AsyncSessionLocal() as db:
+        member = (await db.execute(select(User).where(User.id == world.member.id))).scalar_one()
+    assert member.is_active
 
 
 async def test_deleting_a_user_keeps_the_documents_they_uploaded(world, http):
@@ -408,7 +429,8 @@ async def test_audit_log_is_tenant_scoped_and_append_only(world, http):
     # Plain members cannot read the audit log (checked before the promotion below).
     assert (await http.get(f"{API}/organization/audit-log", headers=_token(world.member))).status_code == 403
     await http.put(f"{API}/admin/users/{world.member.id}", headers=_token(world.admin), json={"role": "admin"})
-    await http.put(f"{API}/admin/users/{world.other_admin.id}", headers=_token(world.root),
+    other_member = await _make_user(world.other.id, "user")
+    await http.put(f"{API}/admin/users/{other_member.id}", headers=_token(world.other_admin),
                    json={"full_name": "Other"})
     own = (await http.get(f"{API}/organization/audit-log", headers=_token(world.admin))).json()["items"]
     assert own and all(e["organization_id"] == str(world.org.id) for e in own)
@@ -419,9 +441,9 @@ async def test_audit_log_is_tenant_scoped_and_append_only(world, http):
                            params={"organization_id": str(world.other.id)})).status_code == 403
     assert (await http.get(f"{API}/organization/audit-log", headers=_token(world.admin),
                            params={"all_organizations": True})).status_code == 403
-    every = (await http.get(f"{API}/organization/audit-log", headers=_token(world.root),
-                            params={"all_organizations": True, "action": "user."})).json()["items"]
-    assert {str(world.org.id), str(world.other.id)} <= {e["organization_id"] for e in every}
+    # Nobody reads another organization's events through a tenant route, the platform included.
+    assert (await http.get(f"{API}/organization/audit-log", headers=_token(world.root),
+                           params={"all_organizations": True})).status_code == 403
 
     async with AsyncSessionLocal() as db:
         with pytest.raises(Exception, match="append-only"):
@@ -487,3 +509,51 @@ async def test_batch_upload_keeps_going_after_a_quota_denial(world, http, no_que
     body = response.json()
     assert (body["succeeded"], body["failed"]) == (1, 2), body
     assert {r["error"] for r in body["results"] if r["status"] == "failed"} == {"quota_exceeded"}
+
+
+async def test_an_administrator_cannot_remove_the_owner(world, http):
+    # The UI never offered it, but the server allowed an admin to deactivate or delete the owner.
+    second = await _make_user(world.org.id, "admin")
+    target = f"{API}/admin/users/{world.admin.id}"
+    assert (await http.put(target, headers=_token(second), json={"is_active": False})).status_code == 403
+    assert (await http.delete(target, headers=_token(second))).status_code == 403
+    async with AsyncSessionLocal() as db:
+        owner = (await db.execute(select(User).where(User.id == world.admin.id))).scalar_one()
+    assert owner.is_active and owner.role == "org_admin"
+
+
+# ── platform accounts and the end of the "default" organization ─────────────
+
+async def test_platform_accounts_belong_to_no_organization(world):
+    from scripts import create_platform_account
+
+    tag = uuid4().hex[:8]
+    user_id = await create_platform_account.create(f"ops-{tag}@example.com", f"ops-{tag}", None, PASSWORD)
+    try:
+        async with AsyncSessionLocal() as db:
+            created = (await db.execute(select(User).where(User.id == user_id))).scalar_one()
+        assert created.role == "super_admin" and created.organization_id is None
+        # Never a second identity on an existing email: platform staff are not converted customers.
+        with pytest.raises(SystemExit):
+            await create_platform_account.create(world.admin.email, f"x-{tag}", None, PASSWORD)
+    finally:
+        async with AsyncSessionLocal() as db:
+            await db.execute(delete(AuditEvent).where(AuditEvent.target_id == str(user_id)))
+            await db.execute(delete(User).where(User.id == user_id))
+            await db.commit()
+
+
+async def test_the_sign_in_page_never_borrows_an_organization_by_name(world, http, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "public_branding_organization_id", None)
+    neutral = (await http.get(f"{API}/customization/current")).json()
+    assert neutral["id"] == "neutral" and neutral["organization_name"] is None
+
+    monkeypatch.setattr(settings, "public_branding_organization_id", str(world.org.id))
+    chosen = (await http.get(f"{API}/customization/current")).json()
+    assert chosen["organization_id"] == str(world.org.id)
+
+    # A signed-in person always sees their own organization's branding.
+    own = (await http.get(f"{API}/customization/current", headers=_token(world.other_admin))).json()
+    assert own["organization_id"] == str(world.other.id)

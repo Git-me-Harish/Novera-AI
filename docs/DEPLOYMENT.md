@@ -69,6 +69,7 @@ storage (S3/R2) removes both limits: the worker then becomes its own service
    | `DEFAULT_ADMIN_EMAIL`, `DEFAULT_ADMIN_PASSWORD` | The first administrator, created on the first deploy. Use a strong password and change it after the first sign-in. |
    | `FRONTEND_URL` | The service URL, e.g. `https://novera.onrender.com` (used in email links). If you do not know it yet, enter a placeholder and correct it after step 3. |
    | `CORS_ORIGINS` | The same URL. The web app is served from the API's own origin, so nothing else is needed. |
+   | `PUBLIC_BRANDING_ORGANIZATION_ID` | Optional. The organization whose branding the sign-in page shows; empty means neutral Novera branding. |
    | `GEMINI_API_KEY`, `COHERE_API_KEY` | Production keys, not the ones used for local testing. |
    | `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL` | The mailbox that sends invitations and password resets (for Gmail, an app password). |
 
@@ -92,6 +93,20 @@ storage (S3/R2) removes both limits: the worker then becomes its own service
 - Invite a member and sign in as them. Documents is not in the menu, and
   answers show no citations.
 - Try voice input in the browser.
+
+### Platform accounts
+
+Platform accounts run Novera itself: they create, suspend and set limits on
+organizations, and hold no access to any organization's documents,
+conversations or people. They belong to no organization. Create one in the
+web service's **Shell** tab:
+
+```bash
+cd /app && python -m scripts.create_platform_account --email <ops email> --username <name>
+```
+
+The password is asked for twice. A platform account is always a new
+identity: the command never converts an organization's administrator.
 
 ### Tenancy inventory (read-only, before any tenancy migration)
 

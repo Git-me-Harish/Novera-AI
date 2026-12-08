@@ -929,53 +929,50 @@ async def get_current_customization(
     user: Optional[User] = Depends(get_optional_user)
 ):
     """
-    Get customization settings for the current user's organization.
-    If no user is authenticated, returns default organization's customization.
+    Branding for the signed-in person's organization.
+
+    Before sign-in, the organization named by PUBLIC_BRANDING_ORGANIZATION_ID
+    (when set and active), otherwise neutral Novera branding. It is never
+    looked up by name.
     """
-    # Determine organization
-    organization_id = None
-    
-    if user and user.organization_id:
-        organization_id = user.organization_id
-    else:
-        # Get default organization
-        org_result = await db.execute(
-            select(Organization).where(Organization.name == "default")
-        )
-        default_org = org_result.scalar_one_or_none()
-        
-        if default_org:
-            organization_id = default_org.id
-        else:
-            # Fallback: create minimal customization response
-            return {
-                "id": "default",
-                "organization_name": "default",
-                "branding": {
-                    "app_name": "Novera",
-                    "app_tagline": None,
-                    "logo_url": None,
-                    "logo_dark_url": None,
-                    "favicon_url": None,
-                },
-                "colors": {
-                    "primary": "#0ea5e9",
-                    "secondary": "#d946ef",
-                    "accent": "#8b5cf6",
-                    "success": "#10b981",
-                    "warning": "#f59e0b",
-                    "error": "#ef4444",
-                    "info": "#3b82f6",
-                    "background": "#ffffff",
-                    "background_secondary": "#f9fafb",
-                    "background_tertiary": "#f3f4f6",
-                    "sidebar": "#ffffff",
-                    "text_primary": "#111827",
-                    "text_secondary": "#6b7280",
-                    "border": "#e5e7eb",
-                    "shadow": "#00000010",
-                }
+    organization_id = user.organization_id if user and user.organization_id else None
+    if organization_id is None and settings.public_branding_organization_id:
+        organization_id = (await db.execute(
+            select(Organization.id).where(
+                Organization.id == UUID(settings.public_branding_organization_id),
+                Organization.is_active.is_(True),
+            )
+        )).scalar_one_or_none()
+    if organization_id is None:
+        # Neutral branding: nobody is signed in and no organization is configured.
+        return {
+            "id": "neutral",
+            "organization_name": None,
+            "branding": {
+                "app_name": "Novera",
+                "app_tagline": None,
+                "logo_url": None,
+                "logo_dark_url": None,
+                "favicon_url": None,
+            },
+            "colors": {
+                "primary": "#0ea5e9",
+                "secondary": "#d946ef",
+                "accent": "#8b5cf6",
+                "success": "#10b981",
+                "warning": "#f59e0b",
+                "error": "#ef4444",
+                "info": "#3b82f6",
+                "background": "#ffffff",
+                "background_secondary": "#f9fafb",
+                "background_tertiary": "#f3f4f6",
+                "sidebar": "#ffffff",
+                "text_primary": "#111827",
+                "text_secondary": "#6b7280",
+                "border": "#e5e7eb",
+                "shadow": "#00000010",
             }
+        }
     
     customization = await get_or_create_customization(db, organization_id)
     

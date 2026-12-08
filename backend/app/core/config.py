@@ -260,6 +260,11 @@ class Settings(BaseSettings):
     # Sign-up never places a stranger inside an existing organization.
     registration_mode: str = Field(default="invite_only", pattern="^(invite_only|self_serve|disabled)$")
     invitation_expire_days: int = Field(default=7, ge=1, le=90)
+    # Whose branding the sign-in page shows before anyone signs in. Unset:
+    # neutral Novera branding. Set it to an organization id when one
+    # organization owns this deployment; it is never inferred from a name.
+    public_branding_organization_id: Optional[str] = Field(
+        default=None, pattern=r"^[0-9a-fA-F-]{36}$")
     audit_retention_days: int = Field(default=365, ge=30, le=3650)
     # Per-organization request limits (per minute unless noted); an
     # organization can be given different values by a super admin.

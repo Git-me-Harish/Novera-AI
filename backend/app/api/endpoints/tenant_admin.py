@@ -14,6 +14,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.dependencies.authorization import tenant_of
 from app.api.dependencies.auth import get_current_org_admin
 from app.db.session import get_db
 from app.models.organization import Organization
@@ -28,14 +29,11 @@ router = APIRouter()
 
 
 async def _target_org(db: AsyncSession, user: User, organization_id: Optional[UUID]) -> Organization:
-    if user.is_super_admin():
-        org_id = organization_id or user.organization_id
-    else:
-        if organization_id and organization_id != user.organization_id:
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "Cannot manage another organization")
-        org_id = user.organization_id
-    if not org_id:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "organization_id is required")
+    """The caller's own organization. An ``organization_id`` sent by the client
+    is accepted only when it names that same organization."""
+    org_id = tenant_of(user)
+    if organization_id and organization_id != org_id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Cannot manage another organization")
     org = (await db.execute(select(Organization).where(Organization.id == org_id))).scalar_one_or_none()
     if org is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Organization not found")
@@ -171,7 +169,7 @@ async def resend_invitation(
         old.revoked_at = datetime.now(old.expires_at.tzinfo)
         await db.flush()
     return await create_invitation(InvitationCreate(email=old.email, role=old.role), request,
-                                   org.id if user.is_super_admin() else None, db, user)
+                                   None, db, user)
 
 
 # ── audit log ────────────────────────────────────────────────────────────────
@@ -186,16 +184,17 @@ async def organization_audit_log(
     limit: int = Query(50, ge=1, le=200),
     cursor: Optional[str] = Query(None, max_length=500),
     organization_id: Optional[UUID] = Query(None),
-    all_organizations: bool = Query(False, description="Super admins only: every tenant and platform events"),
+    all_organizations: bool = Query(False, description="Refused: the platform audit view is in the platform console"),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_org_admin),
 ):
-    if all_organizations and not user.is_super_admin():
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Super admin access required")
-    org_id = None if all_organizations else (await _target_org(db, user, organization_id)).id
+    if all_organizations:
+        # Another organization's events name its people: never through a tenant route.
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "An organization's audit log shows only its own events")
+    org_id = (await _target_org(db, user, organization_id)).id
     try:
         items, next_cursor = await audit.list_events(
-            db, organization_id=org_id, all_organizations=all_organizations, action=action,
+            db, organization_id=org_id, action=action,
             actor_user_id=actor_user_id, outcome=outcome, since=since, until=until,
             limit=limit, cursor=cursor,
         )

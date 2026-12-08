@@ -12,10 +12,11 @@ the route-policy registry the sweep tries the request as the wrong person:
   row Birch owns is unchanged afterwards;
 * the platform account doing the same.
 
-The platform account still reaches other organizations through some routes
-(finding F1). Those cases are marked as expected failures, and are strict:
-when stage 6b removes the bypass they start passing, the run fails, and the
-finding must be removed from that route in ``app/api/route_policy.py``.
+The platform account holds no permission inside any organization (stage
+6b), so it is refused on every tenant route like any outsider. Open findings
+that still apply are strict expected failures: when one is fixed its test
+starts passing, the run fails, and the finding must be removed from
+``app/api/route_policy.py``.
 
 The retrieval tests at the end call the search services directly with each
 organization's marker word and embedding, so they need no AI provider.
@@ -255,17 +256,13 @@ async def test_a_suspended_organization_is_locked_out(world, http):
 # foreign id still gets exactly that same answer (checked below), so nothing
 # is revealed; stage 6b makes them answer 404 like the rest.
 NOT_FOUND_IS_NOT_404 = {
-    f"GET {rp.V1}/documents/{{document_id}}/preview/text": "400: 'Preview not available' for missing and foreign alike",
-    f"POST {rp.V1}/search/document/{{document_id}}": "200 with no results for missing and foreign alike",
     f"POST {rp.V1}/chat/conversations/bulk-delete": "200 with deleted=0: ids that are not yours are skipped",
 }
 
 
 # Routes that still answer a foreign id differently from a missing one, with
 # the finding that pins it (see the dedicated tests further down).
-KNOWN_ORACLES = {
-    f"POST {rp.V1}/chat": "F18",
-}
+KNOWN_ORACLES: dict[str, str] = {}
 
 
 def _normalise(body: str, *id_sets: dict) -> str:
@@ -311,17 +308,23 @@ async def test_a_member_cannot_reach_another_organization(world, http, key):
     await _assert_isolated(http, key, world.acme.member, world)
 
 
-def _platform_cases():
-    for key in SWEPT:
-        if "F1" in rp.ROUTE_POLICIES[key].findings:
-            yield pytest.param(key, marks=pytest.mark.xfail(strict=True, reason=f"F1: {rp.FINDINGS['F1']}"))
-        else:
-            yield key
-
-
-@pytest.mark.parametrize("key", list(_platform_cases()))
+@pytest.mark.parametrize("key", SWEPT)
 async def test_the_platform_account_cannot_reach_tenant_data(world, http, key):
     await _assert_isolated(http, key, world.platform, world)
+
+
+async def test_the_platform_account_is_refused_on_every_tenant_route(world, http):
+    tenant = [k for k in _keys(rp.Access.TENANT, rp.Access.DEVELOPMENT)]
+    wrong = await _refusals(http, tenant, bearer(world.platform), world.birch.ids, {403})
+    assert not wrong, "\n".join(wrong)
+
+
+async def test_the_platform_account_still_manages_organizations(world, http):
+    listed = await http.get(f"{rp.V1}/super-admin/organizations", headers=bearer(world.platform))
+    assert listed.status_code == 200, listed.text
+    assert str(world.birch.org.id) in listed.text
+    # Organization metadata only: none of Birch's documents, conversations or answer keys.
+    assert world.birch.marker not in listed.text
 
 
 # ── positive controls: the sweep's ids and bodies are real ──────────────────
@@ -380,7 +383,6 @@ async def test_a_suspended_organizations_documents_are_still_its_own(world):
 
 # ── known gaps outside the routes ───────────────────────────────────────────
 
-@pytest.mark.xfail(strict=True, reason="F4: registration without an organization joins the 'default' organization")
 async def test_registration_without_an_organization_fails_closed(world):
     from app.models.organization import Organization
     from app.services.auth.auth_service import auth_service
@@ -407,7 +409,6 @@ async def test_registration_without_an_organization_fails_closed(world):
             await db.commit()
 
 
-@pytest.mark.xfail(strict=True, reason="F18: " + rp.FINDINGS["F18"])
 async def test_chat_does_not_reveal_whether_a_conversation_exists(world, http):
     async def ask(conversation_id):
         return await http.post(f"{rp.V1}/chat", headers=bearer(world.acme.member),

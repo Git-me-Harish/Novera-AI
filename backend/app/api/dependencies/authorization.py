@@ -1,0 +1,83 @@
+"""The one place that decides whether a request may run.
+
+``enforce_route_policy`` is attached to the whole application, so it runs
+before every route's own dependencies. It looks the matched route up in
+``app.api.route_policy`` and refuses, before the handler runs, when:
+
+* the route has no entry (fail closed: a route nobody classified is refused);
+* the route needs a signed-in person and the token is missing or invalid;
+* the caller's role lacks the route's permission;
+* a tenant route is called by someone who belongs to no organization.
+
+Handlers still scope every query to the caller's organization; this check
+decides whether they run at all. Neither trusts an organization id sent by
+the client: the organization always comes from the signed-in account.
+"""
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.routing import APIRoute
+from fastapi.security import HTTPAuthorizationCredentials
+from loguru import logger
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api import route_policy as rp
+from app.api.dependencies.auth import _credentials_error, get_current_user, security_optional
+from app.core.permissions import permissions_for
+from app.db.session import get_db
+from app.models.user import User
+
+NEEDS_ORGANIZATION = {rp.Access.TENANT, rp.Access.DEVELOPMENT}
+
+
+def _forbidden(detail: str) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+
+
+def _policy(request: Request) -> rp.RoutePolicy | None:
+    """The matched route's policy; None for non-API routes (static files)."""
+    route = request.scope.get("route")
+    if not isinstance(route, APIRoute):
+        return None
+    policy = rp.policy_for(request.method, route.path_format)
+    if policy is None:
+        logger.error(f"Refused {request.method} {route.path_format}: the route has no access rule")
+        raise _forbidden("This route has no access rule")
+    return policy
+
+
+def check_route_policy(request: Request, user: User) -> None:
+    """Refuse unless ``user`` may call the matched route. The decision itself, given who is calling."""
+    policy = _policy(request)
+    if policy is None or policy.access is rp.Access.PUBLIC:
+        return
+    if policy.permission not in permissions_for(user.role):
+        raise _forbidden("You do not have permission to do this")
+    if policy.access in NEEDS_ORGANIZATION and user.organization_id is None:
+        raise _forbidden("This account does not belong to an organization")
+
+
+async def enforce_route_policy(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(security_optional),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    policy = _policy(request)
+    if policy is None or policy.access is rp.Access.PUBLIC:
+        return
+    if credentials is None:
+        raise _credentials_error()
+    user = await get_current_user(request, credentials, db)
+    check_route_policy(request, user)
+
+
+def tenant_of(user: User) -> UUID:
+    """The caller's organization. Every tenant query is scoped to this, never to a client-supplied id."""
+    if user.organization_id is None:
+        raise _forbidden("This account does not belong to an organization")
+    return user.organization_id
+
+
+__all__ = ["check_route_policy", "enforce_route_policy", "tenant_of"]

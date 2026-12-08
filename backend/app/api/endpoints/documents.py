@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.dependencies.authorization import tenant_of
 from app.api.dependencies.auth import get_current_admin_user
 from app.db.session import get_db
 from app.models.document import Chunk, Document
@@ -399,10 +400,7 @@ async def list_documents(
     """
     query = select(Document)
 
-    if not current_user.is_super_admin():
-        if not current_user.organization_id:
-            return DocumentListResponse(total=0, documents=[])
-        query = query.where(Document.organization_id == current_user.organization_id)
+    query = query.where(Document.organization_id == tenant_of(current_user))
 
     if doc_type:
         query = query.where(Document.doc_type == doc_type)
@@ -449,13 +447,7 @@ async def get_document_status(
     """Get processing status of a document — org-scoped."""
     query = select(Document).where(Document.id == document_id)
 
-    if not current_user.is_super_admin():
-        if not current_user.organization_id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="User must belong to an organization",
-            )
-        query = query.where(Document.organization_id == current_user.organization_id)
+    query = query.where(Document.organization_id == tenant_of(current_user))
 
     document = (await db.execute(query)).scalar_one_or_none()
     if not document:
@@ -483,13 +475,7 @@ async def delete_document(
     """Delete a document and all its chunks. Admin only, org-scoped."""
     query = select(Document).where(Document.id == document_id)
 
-    if current_user.is_org_admin() and not current_user.is_super_admin():
-        if not current_user.organization_id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Admin must belong to an organization",
-            )
-        query = query.where(Document.organization_id == current_user.organization_id)
+    query = query.where(Document.organization_id == tenant_of(current_user))
 
     document = (await db.execute(query)).scalar_one_or_none()
     if not document:
@@ -520,13 +506,7 @@ async def reprocess_document(
     """Reprocess a document. Admin only, org-scoped."""
     query = select(Document).where(Document.id == document_id)
 
-    if current_user.is_org_admin() and not current_user.is_super_admin():
-        if not current_user.organization_id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Admin must belong to an organization",
-            )
-        query = query.where(Document.organization_id == current_user.organization_id)
+    query = query.where(Document.organization_id == tenant_of(current_user))
 
     document = (await db.execute(query)).scalar_one_or_none()
     if not document:

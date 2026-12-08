@@ -8,6 +8,7 @@ import httpx
 import pytest
 from sqlalchemy import delete, select, text
 
+from tests.auth_override import authorize_as
 from app.evaluation.runner import category_breakdown, example_category
 from app.evaluation.schemas import EvaluationCaseResult, GoldenExample
 from app.services.evaluation import drafting, service
@@ -249,6 +250,7 @@ def _client(user):
     from app.main import app
 
     app.dependency_overrides[get_current_admin_user] = lambda: user
+    authorize_as(app, user)
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t")
 
 

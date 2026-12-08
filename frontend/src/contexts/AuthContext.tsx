@@ -189,10 +189,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     logout,
     updateProfile,
     isAuthenticated: !!user,
-    isAdmin:
-      user?.role === 'admin' ||
-      user?.role === 'org_admin' ||
-      user?.role === 'super_admin',
+    // Organization administrators only: the platform role holds no access inside an organization.
+    isAdmin: user?.role === 'admin' || user?.role === 'org_admin',
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

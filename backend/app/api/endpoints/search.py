@@ -9,6 +9,9 @@ from pydantic import BaseModel, Field
 from loguru import logger
 
 from app.db.session import get_db
+from sqlalchemy import select
+from app.models.document import Document
+from app.api.dependencies.authorization import tenant_of
 from app.api.dependencies.auth import get_current_admin_user
 from app.models.user import User
 from app.services.retrieval.pipeline import retrieval_pipeline
@@ -201,10 +204,15 @@ async def search_within_document(
     - Clarifying information from a known document
     - Focused retrieval
     """
-    if not current_user.organization_id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User is not assigned to an organization")
+    organization_id = tenant_of(current_user)
+    # A document outside the organization is "not found", exactly like one that never existed.
+    owned = (await db.execute(select(Document.id).where(
+        Document.id == document_id, Document.organization_id == organization_id
+    ))).scalar_one_or_none()
+    if owned is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
 
-    logger.info(f"Document search: doc_id={document_id}, org={current_user.organization_id}")
+    logger.info(f"Document search: doc_id={document_id}, org={organization_id}")
     
     result = await retrieval_pipeline.retrieve_from_document(
         query=query,
