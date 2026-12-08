@@ -138,6 +138,48 @@ organization names. Exit code 1 means at least one consistency check found
 rows that disagree; the plan must deal with those before migrating. Do not
 commit the output: `*inventory*.json` is ignored by git.
 
+### Row-level security
+
+Customer content (documents, chunks, conversations and their messages,
+answer keys, cached answers and chunk edit history) is protected inside
+PostgreSQL as well as in the application: a row is visible only to a
+transaction that names its organization, and a transaction that names none
+sees nothing. The application names the signed-in person's organization on
+every request; background work names the organization it works for, or
+runs in a logged "system" scope for maintenance across organizations.
+
+This only holds when the app connects as an ordinary role. On Render the
+database user owns the tables and is not a superuser, which is what the
+policies expect (`FORCE ROW LEVEL SECURITY` binds the owner too). Every
+start logs one of:
+
+```
+Row-level security enforced for database role novera
+Row-level security is NOT enforced: database role … is a superuser or bypasses it
+```
+
+The second line means isolation rests on the application's filters alone;
+fix the database role before serving customers.
+
+Migration `20261208_chunk_rls` adds `chunks.organization_id` (filled from each
+chunk's document) and the policies. It deletes nothing. To undo it:
+
+```bash
+cd /app && alembic downgrade 20261206_eval_sets
+```
+
+Running the tests locally needs the same kind of role, or the row-security
+tests fail on purpose (a superuser would skip every policy). With the
+development database container running:
+
+```bash
+docker exec novera_postgres psql -U <POSTGRES_USER> -d <POSTGRES_DB>   -c "CREATE ROLE novera_app LOGIN PASSWORD 'novera_app' NOSUPERUSER NOBYPASSRLS"   -c "CREATE DATABASE novera_rls OWNER novera_app"
+docker exec novera_postgres psql -U <POSTGRES_USER> -d novera_rls   -c "ALTER SCHEMA public OWNER TO novera_app"   -c 'CREATE EXTENSION vector; CREATE EXTENSION pg_trgm; CREATE EXTENSION "uuid-ossp"; CREATE EXTENSION btree_gin;'
+cd backend
+export DATABASE_URL=postgresql+asyncpg://novera_app:novera_app@localhost:5433/novera_rls
+alembic upgrade heads && python -m pytest tests/test_row_security.py -q
+```
+
 ### Environment changes
 
 Model, retrieval and account settings are in `render.yaml` and match the

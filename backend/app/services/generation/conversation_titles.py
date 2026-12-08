@@ -25,13 +25,13 @@ _pending: set[asyncio.Task] = set()
 
 
 async def generate_title(organization_id: Any, conversation_id: Any, question: str) -> None:
-    from app.db.session import AsyncSessionLocal
+    from app.db.row_security import organization_session
     from app.services.ai.registry import chat_chain_for
     from app.services.generation.conversation_manager import conversation_store
     from app.services.generation.llm_service import llm_service
 
     try:
-        async with AsyncSessionLocal() as db:
+        async with organization_session(organization_id) as db:
             chain = await chat_chain_for(db, organization_id)
             result = await llm_service.complete(
                 _TITLE_PROMPT.format(question=question[:1000]),

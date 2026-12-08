@@ -135,13 +135,14 @@ class _FakeEmbedder:
 
 @pytest.fixture
 async def corpus():
-    from app.db.session import AsyncSessionLocal, engine
+    from app.db.session import engine
+    from tests.direct_db import direct_session
     from app.models.document import Chunk, Document
     from app.models.organization import Organization
 
     await engine.dispose()
     try:
-        async with AsyncSessionLocal() as db:
+        async with direct_session() as db:
             await db.execute(text("SELECT 1 FROM chunks LIMIT 1"))
     except Exception as exc:  # pragma: no cover - environment dependent
         pytest.skip(f"PostgreSQL with migrations not available: {type(exc).__name__}")
@@ -150,12 +151,12 @@ async def corpus():
     doc = Document(id=uuid4(), organization_id=org.id, filename="Handbook.pdf", original_filename="Handbook.pdf",
                    file_path="/dev/null", file_size_bytes=1, file_hash=tag, doc_type="policy", status="completed")
     chunks = [
-        Chunk(id=uuid4(), document_id=doc.id, content=f"Passage {i}", chunk_index=i, page_numbers=[i + 1],
+        Chunk(id=uuid4(), document_id=doc.id, organization_id=doc.organization_id, content=f"Passage {i}", chunk_index=i, page_numbers=[i + 1],
               embedding=[0.2] * settings.embedding_dimensions, embedding_provider="google",
               embedding_model="models/old", embedding_dimensions=settings.embedding_dimensions)
         for i in range(5)
     ]
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         db.add(org)
         await db.flush()
         db.add(doc)
@@ -163,7 +164,7 @@ async def corpus():
         db.add_all(chunks)
         await db.commit()
     yield SimpleNamespace(org=org.id, doc=doc.id)
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         await db.execute(delete(Organization).where(Organization.id == org.id))
         await db.commit()
     await engine.dispose()
@@ -171,7 +172,7 @@ async def corpus():
 
 async def test_reembed_moves_stale_chunks_resumably(corpus, monkeypatch):
     from app.cli import reembed as cli
-    from app.db.session import AsyncSessionLocal
+    from tests.direct_db import direct_session
     from app.models.document import Chunk
 
     fake = _FakeEmbedder(fail_first=1)  # one 429 first: retried, not lost
@@ -182,7 +183,7 @@ async def test_reembed_moves_stale_chunks_resumably(corpus, monkeypatch):
     report = await cli.reembed(document=corpus.doc, batch_size=2)
     assert (report.embedded, report.batches, report.retries) == (5, 3, 1)
 
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         stamps = set((await db.execute(
             select(Chunk.embedding_provider, Chunk.embedding_model).where(Chunk.document_id == corpus.doc)
         )).all())

@@ -15,7 +15,7 @@ from sqlalchemy import update
 from app.core.config import settings
 from app.services.document_processing.processor import user_facing_error
 from app.services.document_processing.text_extractor import ExtractionError
-from app.db.session import AsyncSessionLocal
+from app.db.row_security import organization_of_document, organization_session, system_session
 from app.models.document import Document
 from app.services.document_processing.job_queue import (
     CONSUMER_GROUP,
@@ -50,7 +50,10 @@ async def _process_message(client, message_id: str, fields: dict[str, str]) -> N
 
     try:
         if operation == "process":
-            async with AsyncSessionLocal() as db:
+            organization_id = await organization_of_document(document_id)
+            if organization_id is None:
+                raise ValueError(f"Document {document_id} not found")
+            async with organization_session(organization_id) as db:
                 document = await db.get(Document, document_id)
                 if document is None:
                     raise ValueError(f"Document {document_id} not found")
@@ -69,7 +72,7 @@ async def _process_message(client, message_id: str, fields: dict[str, str]) -> N
             raise ValueError(f"Unsupported document operation: {operation}")
     except Exception as exc:
         attempt = int(fields.get("attempt", "0")) + 1
-        async with AsyncSessionLocal() as db:
+        async with system_session("record a failed document job") as db:
             await db.execute(
                 update(Document)
                 .where(Document.id == document_id)
@@ -155,12 +158,11 @@ async def _purge_deleted_conversations() -> None:
         return
     _last_purge = time.monotonic()
     try:
-        from app.db.session import AsyncSessionLocal
         from app.services.generation.conversation_manager import conversation_store
 
         from app.services.tenancy import audit
 
-        async with AsyncSessionLocal() as db:
+        async with system_session("retention purge across organizations") as db:
             purged = await conversation_store.purge_deleted(
                 db, older_than=timedelta(days=settings.conversation_delete_retention_days)
             )

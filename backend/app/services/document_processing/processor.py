@@ -7,7 +7,7 @@ from typing import Dict, Any, Optional
 from uuid import UUID
 from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.db.session import AsyncSessionLocal
+from app.db.row_security import organization_of_document, organization_session
 from sqlalchemy import select
 from loguru import logger
 
@@ -98,7 +98,8 @@ class DocumentProcessor:
             await self._store_chunks(
                 document_id,
                 chunks_with_embeddings,
-                db
+                db,
+                organization_id=document.organization_id,
             )
             
             # Update document status
@@ -151,6 +152,8 @@ class DocumentProcessor:
         self,
         document_id: UUID,
         chunks: list[Dict[str, Any]],
+        *,
+        organization_id: UUID,
     ) -> list[ChunkModel]:
         """
         Build Chunk ORM models without writing them to the database.
@@ -192,6 +195,7 @@ class DocumentProcessor:
                         content=chunk_data["content"],
                     ),
                     document_id=document_id,
+                    organization_id=organization_id,
                     chunk_index=chunk_data["chunk_index"],
                     content=chunk_data["content"],
                     content_length=len(chunk_data["content"]),
@@ -215,7 +219,9 @@ class DocumentProcessor:
         self,
         document_id: UUID,
         chunks: list[Dict[str, Any]],
-        db: AsyncSession
+        db: AsyncSession,
+        *,
+        organization_id: UUID,
     ) -> None:
         """
         Store chunks with embeddings and AI-generated titles in database.
@@ -250,6 +256,7 @@ class DocumentProcessor:
                     content=chunk_data['content'],
                 ),
                 document_id=document_id,
+                organization_id=organization_id,
                 chunk_index=chunk_data['chunk_index'],
                 content=chunk_data['content'],
                 content_length=len(chunk_data['content']),
@@ -288,7 +295,10 @@ class DocumentProcessor:
         Existing chunks are replaced only after the complete new
         chunk set has been successfully prepared.
         """
-        async with AsyncSessionLocal() as db:
+        organization_id = await organization_of_document(document_id)
+        if organization_id is None:
+            raise ValueError(f"Document {document_id} not found")
+        async with organization_session(organization_id) as db:
             try:
                 start_time = datetime.now(timezone.utc)
                 document = await self._get_document(document_id, db)
@@ -332,6 +342,7 @@ class DocumentProcessor:
                 new_chunk_models = await self._build_chunk_models(
                     document_id=document_id,
                     chunks=chunks_with_embeddings,
+                    organization_id=document.organization_id,
                 )
 
                 logger.info(

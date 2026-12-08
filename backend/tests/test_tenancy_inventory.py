@@ -6,7 +6,9 @@ import json
 import pytest
 from sqlalchemy import text
 
-from app.db.session import AsyncSessionLocal, engine
+from app.db.session import engine
+
+from tests.direct_db import direct_session
 from scripts import tenancy_inventory
 from tests import canary
 
@@ -15,7 +17,7 @@ from tests import canary
 async def world(tmp_path):
     await engine.dispose()
     try:
-        async with AsyncSessionLocal() as db:
+        async with direct_session() as db:
             await db.execute(text("SELECT 1 FROM eval_cases LIMIT 1"))
     except Exception as exc:  # pragma: no cover - environment dependent
         pytest.skip(f"PostgreSQL with migrations not available: {type(exc).__name__}")
@@ -51,7 +53,7 @@ async def test_names_appear_only_when_asked(world, tmp_path):
 
 
 async def test_a_mismatched_row_is_reported(world, tmp_path):
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         # Birch's document, uploaded by someone in Acme: the kind of row a migration must not strand.
         await db.execute(text("UPDATE documents SET uploaded_by = :u WHERE id = :d"),
                          {"u": world.acme.owner.id, "d": world.birch.document.id})
@@ -67,7 +69,7 @@ async def test_its_transaction_cannot_write(world, tmp_path, monkeypatch):
     monkeypatch.setattr(tenancy_inventory, "CONSISTENCY_CHECKS", sneaky)
     with pytest.raises(Exception, match="read-only"):
         await tenancy_inventory.run(show_names=False, upload_dir=str(tmp_path))
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         name = (await db.execute(text("SELECT display_name FROM organizations WHERE id = :id"),
                                  {"id": world.acme.org.id})).scalar_one()
     assert name == world.acme.org.display_name

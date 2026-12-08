@@ -80,12 +80,17 @@ async def lifespan(app: FastAPI):
         # 2. Database + extensions
         await init_db()
         logger.info("✅ Database ready")
+        try:
+            from app.db.row_security import report_enforcement
+            await report_enforcement()
+        except Exception as e:  # log only; never blocks startup
+            logger.warning(f"Row-level security check skipped: {type(e).__name__}")
 
         # Quick embedding dimension sanity-check (log only, don't block startup)
         try:
             from sqlalchemy import text as sa_text
-            from app.db.session import AsyncSessionLocal
-            async with AsyncSessionLocal() as session:
+            from app.db.row_security import system_session
+            async with system_session("startup embedding-dimension check") as session:
                 result = await session.execute(
                     sa_text(
                         "SELECT array_length(embedding::real[], 1) AS dim, COUNT(*) AS cnt "

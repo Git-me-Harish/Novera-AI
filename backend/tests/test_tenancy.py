@@ -14,7 +14,8 @@ import pytest
 from sqlalchemy import delete, select, text, update
 
 from app.core.security import get_password_hash
-from app.db.session import AsyncSessionLocal, engine
+from app.db.session import engine
+from tests.direct_db import direct_session
 from app.models.document import Document
 from app.models.organization import Organization
 from app.models.tenancy import AuditEvent, OrganizationInvitation
@@ -29,7 +30,7 @@ async def _make_user(org_id, role="user", tag=None, active=True):
     user = User(id=uuid4(), email=f"{role}-{tag}@example.com", username=f"{role}-{tag}",
                 hashed_password=get_password_hash(PASSWORD), organization_id=org_id,
                 role=role, is_active=active, is_verified=True)
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         db.add(user)
         await db.commit()
     return user
@@ -47,14 +48,14 @@ def _token(user) -> dict:
 async def world():
     await engine.dispose()
     try:
-        async with AsyncSessionLocal() as db:
+        async with direct_session() as db:
             await db.execute(text("SELECT 1 FROM audit_events LIMIT 1"))
     except Exception as exc:  # pragma: no cover - environment dependent
         pytest.skip(f"PostgreSQL with migrations not available: {type(exc).__name__}")
     tag = uuid4().hex[:8]
     orgs = [Organization(id=uuid4(), name=f"tn-{tag}-{i}", slug=f"tn-{tag}-{i}", display_name=f"Org {i}")
             for i in range(2)]
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         db.add_all(orgs)
         await db.commit()
     w = SimpleNamespace(org=orgs[0], other=orgs[1])
@@ -63,7 +64,7 @@ async def world():
     w.other_admin = await _make_user(orgs[1].id, "org_admin")
     w.root = await _make_user(None, "super_admin")
     yield w
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         ids = [o.id for o in orgs]
         users = select(User.id).where((User.organization_id.in_(ids)) | (User.id == w.root.id))
         await db.execute(delete(RefreshToken).where(RefreshToken.user_id.in_(users)))
@@ -85,7 +86,7 @@ async def http(world):
 
 
 async def _role(user_id):
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         return (await db.execute(select(User.role).where(User.id == user_id))).scalar_one()
 
 
@@ -111,7 +112,7 @@ async def test_org_admin_cannot_touch_another_organization(world, http):
                      await http.post(f"{target}/reset-password", headers=_token(world.admin),
                                      json={"new_password": "Takeover-Passw0rd!"})):
         assert response.status_code == 404, response.text
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         other = (await db.execute(select(User).where(User.id == world.other_admin.id))).scalar_one()
     assert other.is_active
 
@@ -148,13 +149,13 @@ async def test_the_platform_account_cannot_act_inside_an_organization(world, htt
     ):
         response = await http.request(method, url, headers=root, json=body)
         assert response.status_code == 403, f"{method} {url}: {response.status_code}"
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         member = (await db.execute(select(User).where(User.id == world.member.id))).scalar_one()
     assert member.is_active
 
 
 async def test_deleting_a_user_keeps_the_documents_they_uploaded(world, http):
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         doc = Document(id=uuid4(), filename="kept.pdf", original_filename="kept.pdf", file_path="/nonexistent",
                        file_size_bytes=10, file_hash=uuid4().hex, doc_type="policy", status="completed",
                        uploaded_by=world.member.id, organization_id=world.org.id)
@@ -162,7 +163,7 @@ async def test_deleting_a_user_keeps_the_documents_they_uploaded(world, http):
         await db.commit()
     response = await http.delete(f"{API}/admin/users/{world.member.id}", headers=_token(world.admin))
     assert response.status_code == 200
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         kept = (await db.execute(select(Document).where(Document.id == doc.id))).scalar_one_or_none()
     assert kept is not None and kept.uploaded_by is None
 
@@ -170,13 +171,13 @@ async def test_deleting_a_user_keeps_the_documents_they_uploaded(world, http):
 # ── helpers for the rest of the suite ────────────────────────────────────────
 
 async def _set_org(org_id, **values):
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         await db.execute(update(Organization).where(Organization.id == org_id).values(**values))
         await db.commit()
 
 
 async def _audit(org_id, action):
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         return (await db.execute(select(AuditEvent).where(
             AuditEvent.organization_id == org_id, AuditEvent.action == action
         ))).scalars().all()
@@ -213,7 +214,7 @@ async def test_signup_never_joins_an_existing_tenant(world, http, monkeypatch):
     monkeypatch.setattr(config.settings, "registration_mode", "self_serve")
     response = await http.post(f"{API}/auth/register", json={**body, "organization_name": "Acme Labs"})
     assert response.status_code == 201, response.text
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         user = (await db.execute(select(User).where(User.email == body["email"]))).scalar_one()
         org = (await db.execute(select(Organization).where(Organization.id == user.organization_id))).scalar_one()
         assert user.role == "org_admin" and org.display_name == "Acme Labs"
@@ -221,7 +222,7 @@ async def test_signup_never_joins_an_existing_tenant(world, http, monkeypatch):
         orgs_before = len((await db.execute(select(Organization.id))).all())
     # A failed sign-up (duplicate email) must not leave an empty org behind.
     assert (await http.post(f"{API}/auth/register", json=body)).status_code == 400
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         assert len((await db.execute(select(Organization.id))).all()) == orgs_before
         await db.execute(delete(AuditEvent).where(AuditEvent.organization_id == org.id))
         await db.execute(delete(RefreshToken).where(RefreshToken.user_id == user.id))
@@ -238,7 +239,7 @@ async def test_invitation_lifecycle(world, http):
                               json={"email": email, "role": "admin"})
     assert created.status_code == 201, created.text
     token = created.json()["invite_url"].split("token=")[1]
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         stored = (await db.execute(select(OrganizationInvitation.token_hash)
                                    .where(OrganizationInvitation.email == email))).scalar_one()
     assert token not in stored, "only the hash may be stored"
@@ -252,7 +253,7 @@ async def test_invitation_lifecycle(world, http):
     accepted = await http.post(f"{API}/auth/invitations/accept",
                                json={"token": token, "username": f"inv{uuid4().hex[:6]}", "password": PASSWORD})
     assert accepted.status_code == 201, accepted.text
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         joined = (await db.execute(select(User).where(User.email == email))).scalar_one()
     assert (joined.organization_id, joined.role, joined.is_verified) == (world.org.id, "admin", True)
 
@@ -291,7 +292,7 @@ async def test_expired_invitation_cannot_be_used(world, http):
     created = (await http.post(f"{API}/organization/invitations", headers=_token(world.admin),
                                json={"email": f"exp-{uuid4().hex[:6]}@example.com"})).json()
     token = created["invite_url"].split("token=")[1]
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         await db.execute(update(OrganizationInvitation).where(OrganizationInvitation.id == created["id"])
                          .values(expires_at=datetime.now(timezone.utc) - timedelta(minutes=1)))
         await db.commit()
@@ -343,7 +344,7 @@ async def test_settings_update_cannot_wipe_ai_settings_and_limits_can_be_cleared
     merged = await http.put(f"{API}/super-admin/organizations/{world.org.id}", headers=root,
                             json={"settings": {"theme": "dark"}, "max_users": None})
     assert merged.status_code == 200, merged.text
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         org = (await db.execute(select(Organization).where(Organization.id == world.org.id))).scalar_one()
     assert org.settings == {"ai": {"temperature": 0.1}, "theme": "dark"} and org.max_users is None
 
@@ -351,13 +352,13 @@ async def test_settings_update_cannot_wipe_ai_settings_and_limits_can_be_cleared
 async def test_permanent_delete_requires_suspension_and_removes_files(world, http, tmp_path):
     victim = Organization(id=uuid4(), name=f"del-{uuid4().hex[:6]}", slug=f"del-{uuid4().hex[:6]}",
                           display_name="Del")
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         db.add(victim)
         await db.commit()
     owner = await _make_user(victim.id, "org_admin")
     stored = tmp_path / "upload.pdf"
     stored.write_bytes(b"%PDF-1.4 customer data")
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         db.add(Document(id=uuid4(), filename="c.pdf", original_filename="c.pdf", file_path=str(stored),
                         file_size_bytes=22, file_hash=uuid4().hex, doc_type="policy", status="completed",
                         uploaded_by=owner.id, organization_id=victim.id))
@@ -371,7 +372,7 @@ async def test_permanent_delete_requires_suspension_and_removes_files(world, htt
     assert done.status_code == 200, done.text
     assert done.json()["removed"] == {"users": 1, "documents": 1, "files_removed": 1}
     assert not stored.exists(), "customer files must be removed, not orphaned"
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         assert (await db.execute(select(User).where(User.id == owner.id))).scalar_one_or_none() is None
         platform_event = (await db.execute(select(AuditEvent).where(
             AuditEvent.action == "organization.deleted", AuditEvent.target_id == str(victim.id)
@@ -392,7 +393,7 @@ async def test_document_quota_and_concurrent_uploads(world, http, no_queue):
     denied = first if first.status_code == 403 else second
     assert denied.json()["code"] == "quota_exceeded"
     assert denied.json()["resource"] == "documents"
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         count = len((await db.execute(select(Document.id).where(Document.organization_id == world.org.id))).all())
     assert count == 1, "the row lock must stop two uploads from both taking the last slot"
     assert await _audit(world.org.id, "quota.exceeded")
@@ -401,7 +402,7 @@ async def test_document_quota_and_concurrent_uploads(world, http, no_queue):
 
 async def test_storage_quota(world, http, no_queue):
     await _set_org(world.org.id, max_storage_gb=1)
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         db.add(Document(id=uuid4(), filename="big.pdf", original_filename="big.pdf", file_path="/nonexistent",
                         file_size_bytes=1024 ** 3 - 100, file_hash=uuid4().hex, doc_type="policy",
                         status="completed", organization_id=world.org.id))
@@ -445,7 +446,7 @@ async def test_audit_log_is_tenant_scoped_and_append_only(world, http):
     assert (await http.get(f"{API}/organization/audit-log", headers=_token(world.root),
                            params={"all_organizations": True})).status_code == 403
 
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         with pytest.raises(Exception, match="append-only"):
             await db.execute(update(AuditEvent).where(AuditEvent.organization_id == world.org.id)
                              .values(action="tampered"))
@@ -454,7 +455,7 @@ async def test_audit_log_is_tenant_scoped_and_append_only(world, http):
 
 async def test_failed_logins_are_audited_without_secrets(world, http):
     await http.post(f"{API}/auth/login", json={"email": world.member.email, "password": "Wrong-Passw0rd!"})
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         event = (await db.execute(select(AuditEvent).where(
             AuditEvent.action == "auth.login_failed",
             AuditEvent.details["email"].astext == world.member.email,
@@ -517,7 +518,7 @@ async def test_an_administrator_cannot_remove_the_owner(world, http):
     target = f"{API}/admin/users/{world.admin.id}"
     assert (await http.put(target, headers=_token(second), json={"is_active": False})).status_code == 403
     assert (await http.delete(target, headers=_token(second))).status_code == 403
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         owner = (await db.execute(select(User).where(User.id == world.admin.id))).scalar_one()
     assert owner.is_active and owner.role == "org_admin"
 
@@ -530,14 +531,14 @@ async def test_platform_accounts_belong_to_no_organization(world):
     tag = uuid4().hex[:8]
     user_id = await create_platform_account.create(f"ops-{tag}@example.com", f"ops-{tag}", None, PASSWORD)
     try:
-        async with AsyncSessionLocal() as db:
+        async with direct_session() as db:
             created = (await db.execute(select(User).where(User.id == user_id))).scalar_one()
         assert created.role == "super_admin" and created.organization_id is None
         # Never a second identity on an existing email: platform staff are not converted customers.
         with pytest.raises(SystemExit):
             await create_platform_account.create(world.admin.email, f"x-{tag}", None, PASSWORD)
     finally:
-        async with AsyncSessionLocal() as db:
+        async with direct_session() as db:
             await db.execute(delete(AuditEvent).where(AuditEvent.target_id == str(user_id)))
             await db.execute(delete(User).where(User.id == user_id))
             await db.commit()

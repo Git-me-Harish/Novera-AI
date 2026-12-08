@@ -66,6 +66,11 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
+        # Migrations work across every organization: lift row-level security
+        # for this connection (see app/db/row_security.py), or data
+        # migrations on the protected tables would see no rows.
+        connection.exec_driver_sql("SELECT set_config('novera.scope', 'system', false)")
+        connection.commit()
         context.configure(
             connection=connection,
             target_metadata=target_metadata,

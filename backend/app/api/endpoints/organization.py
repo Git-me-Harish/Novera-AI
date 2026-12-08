@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from datetime import datetime, timezone
 from loguru import logger
 
+from app.db.row_security import system_scope
 from app.db.session import get_db
 from app.models.user import User
 from app.models.organization import Organization
@@ -115,6 +116,21 @@ class OrganizationResponse(BaseModel):
 class OrganizationListResponse(BaseModel):
     total: int
     organizations: List[OrganizationResponse]
+
+
+async def _document_usage(db: AsyncSession, organization_id: Optional[UUID] = None) -> tuple[int, int]:
+    """Document count and stored bytes, for one organization or all of them.
+
+    Platform accounts see no customer content (row-level security hides it),
+    so these figures are read in a narrowly lifted scope that returns only
+    the two numbers, never a document.
+    """
+    query = select(func.count(), func.coalesce(func.sum(Document.file_size_bytes), 0)).select_from(Document)
+    if organization_id is not None:
+        query = query.where(Document.organization_id == organization_id)
+    async with system_scope(db, "platform usage figures (counts only)"):
+        count, size = (await db.execute(query)).one()
+    return int(count), int(size)
 
 
 @router.post("/super-admin/organizations", response_model=dict, status_code=status.HTTP_201_CREATED)
@@ -226,17 +242,7 @@ async def list_organizations(
         )
         admin_count = admin_count_result.scalar()
 
-        doc_count_result = await db.execute(
-            select(func.count()).select_from(Document).where(Document.organization_id == org.id)
-        )
-        doc_count = doc_count_result.scalar()
-
-        storage_result = await db.execute(
-            select(func.sum(Document.file_size_bytes)).select_from(Document).where(
-                Document.organization_id == org.id
-            )
-        )
-        storage_bytes = storage_result.scalar() or 0
+        doc_count, storage_bytes = await _document_usage(db, org.id)
         storage_mb = storage_bytes / (1024 * 1024)
 
         org_list.append(
@@ -294,17 +300,7 @@ async def get_organization_details(
     )
     admin_count = admin_count_result.scalar()
 
-    doc_count_result = await db.execute(
-        select(func.count()).select_from(Document).where(Document.organization_id == org.id)
-    )
-    doc_count = doc_count_result.scalar()
-
-    storage_result = await db.execute(
-        select(func.sum(Document.file_size_bytes)).select_from(Document).where(
-            Document.organization_id == org.id
-        )
-    )
-    storage_bytes = storage_result.scalar() or 0
+    doc_count, storage_bytes = await _document_usage(db, org.id)
     storage_mb = storage_bytes / (1024 * 1024)
 
     recent_users_result = await db.execute(
@@ -700,11 +696,7 @@ async def get_super_admin_statistics(
     user_count_result = await db.execute(select(func.count()).select_from(User))
     total_users = user_count_result.scalar()
 
-    doc_count_result = await db.execute(select(func.count()).select_from(Document))
-    total_docs = doc_count_result.scalar()
-
-    storage_result = await db.execute(select(func.sum(Document.file_size_bytes)).select_from(Document))
-    total_storage_bytes = storage_result.scalar() or 0
+    total_docs, total_storage_bytes = await _document_usage(db)
     total_storage_mb = total_storage_bytes / (1024 * 1024)
 
     return {

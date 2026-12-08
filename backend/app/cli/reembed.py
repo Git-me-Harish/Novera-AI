@@ -24,7 +24,7 @@ from uuid import UUID
 from loguru import logger
 from sqlalchemy import and_, func, not_, or_, select
 
-from app.db.session import AsyncSessionLocal
+from app.db.row_security import organization_session, system_session
 from app.models.document import Chunk, Document
 from app.services.ai import registry
 from app.services.ai.types import ProviderError
@@ -99,7 +99,9 @@ async def reembed(
     started = time.monotonic()
     stale = _stale_filter(force_all)
 
-    async with AsyncSessionLocal() as db:
+    session = (organization_session(organization) if organization
+               else system_session("re-embed chunks across organizations"))
+    async with session as db:
         count_query = _scope(select(func.count(Chunk.id)), organization, document).where(stale)
         report.candidates = (await db.execute(count_query)).scalar_one()
         target = f"{embedding_service.provider}:{embedding_service.model_name} ({embedding_service.dimensions}-d)"

@@ -15,7 +15,8 @@ import pytest
 from sqlalchemy import delete, select, text, update
 
 from tests.auth_override import authorize_as
-from app.db.session import AsyncSessionLocal, engine
+from app.db.session import engine
+from tests.direct_db import direct_session
 from app.models.conversation import Conversation
 from app.models.organization import Organization
 from app.models.user import User
@@ -36,7 +37,7 @@ async def tenants():
     # runs in its own loop, so start from a fresh pool.
     await engine.dispose()
     try:
-        async with AsyncSessionLocal() as db:
+        async with direct_session() as db:
             await db.execute(text("SELECT 1 FROM conversations LIMIT 1"))
     except Exception as exc:  # pragma: no cover - environment dependent
         pytest.skip(f"PostgreSQL with migrations not available: {type(exc).__name__}")
@@ -52,14 +53,14 @@ async def tenants():
         User(id=uuid4(), email=f"c-{tag}@example.invalid", username=f"c-{tag}",
              hashed_password="x", organization_id=orgs[1].id),
     ]
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         db.add_all(orgs)
         await db.flush()
         db.add_all(users)
         await db.commit()
     yield SimpleNamespace(org=orgs[0].id, other_org=orgs[1].id, alice=users[0].id,
                           bob=users[1].id, carol=users[2].id)
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         await db.execute(delete(User).where(User.id.in_([u.id for u in users])))
         await db.execute(delete(Organization).where(Organization.id.in_([o.id for o in orgs])))
         await db.commit()
@@ -67,7 +68,7 @@ async def tenants():
 
 
 async def _conversation(t, user=None, org=None, question="What is the leave policy?", messages=()):
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         conv = await store.create(db, organization_id=org or t.org, user_id=user or t.alice,
                                   first_question=question)
         for role, content in messages:
@@ -87,7 +88,7 @@ async def test_messages_are_durable_ordered_and_counted(tenants):
     t = tenants
     conv = await _conversation(t, messages=[("user", "q1"), ("assistant", "a1"),
                                             ("user", "q2"), ("assistant", "a2")])
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         fresh = await store.get_owned(db, conv.id, organization_id=t.org, user_id=t.alice)
         assert fresh.message_count == 4 and fresh.title == "What is the leave policy?"
         messages, has_more = await store.messages(db, fresh)
@@ -104,11 +105,11 @@ async def test_concurrent_appends_get_unique_gap_free_sequences(tenants):
     conv = await _conversation(t)
 
     async def append(i):
-        async with AsyncSessionLocal() as db:
+        async with direct_session() as db:
             await store.append_message(db, conv, "user", f"message {i}")
 
     await asyncio.gather(*(append(i) for i in range(12)))
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         fresh = await store.get_owned(db, conv.id, organization_id=t.org, user_id=t.alice)
         messages, _ = await store.messages(db, fresh)
     assert sorted(m.sequence for m in messages) == list(range(1, 13))
@@ -118,7 +119,7 @@ async def test_concurrent_appends_get_unique_gap_free_sequences(tenants):
 async def test_conversations_are_invisible_across_users_and_tenants(tenants):
     t = tenants
     conv = await _conversation(t, messages=[("user", "secret salary question")])
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         assert await store.get_owned(db, conv.id, organization_id=t.org, user_id=t.bob) is None
         assert await store.get_owned(db, conv.id, organization_id=t.other_org, user_id=t.alice) is None
         for org, user in ((t.org, t.bob), (t.other_org, t.carol)):
@@ -133,7 +134,7 @@ async def test_list_pins_first_and_paginates_every_item_exactly_once(tenants):
     t = tenants
     created = [await _conversation(t, question=f"question {i}", messages=[("user", f"q{i}")])
                for i in range(7)]
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         pinned = await store.get_owned(db, created[0].id, organization_id=t.org, user_id=t.alice)
         await store.set_pinned(db, pinned, True)
 
@@ -159,7 +160,7 @@ async def test_search_matches_titles_and_message_text_with_snippets(tenants):
         ("assistant", "Maternity leave is 26 weeks [1]."),
     ])
     await _conversation(t, question="Unrelated", messages=[("user", "office hours")])
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         items, _ = await store.list(db, organization_id=t.org, user_id=t.alice, q="reimburs")
         assert [i["title"] for i in items] == ["Travel reimbursement"]
         items, _ = await store.list(db, organization_id=t.org, user_id=t.alice, q="matern lea")
@@ -175,7 +176,7 @@ async def test_user_title_is_never_overwritten_by_auto_title(tenants):
     t = tenants
     renamed = await _conversation(t)
     untouched = await _conversation(t)
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         conv = await store.get_owned(db, renamed.id, organization_id=t.org, user_id=t.alice)
         await store.rename(db, conv, "  My leave notes ")
         assert not await store.apply_auto_title(db, renamed.id, "Generated title")
@@ -190,7 +191,7 @@ async def test_user_title_is_never_overwritten_by_auto_title(tenants):
 async def test_archive_unpins_and_moves_out_of_the_main_list(tenants):
     t = tenants
     conv = await _conversation(t)
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         c = await store.get_owned(db, conv.id, organization_id=t.org, user_id=t.alice)
         await store.set_pinned(db, c, True)
         await store.set_archived(db, c, True)
@@ -205,7 +206,7 @@ async def test_soft_delete_restore_and_retention_purge(tenants):
     t = tenants
     keep = await _conversation(t, messages=[("user", "keep me")])
     expired = await _conversation(t, messages=[("user", "old")])
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         await store.set_pinned(db, await store.get_owned(
             db, keep.id, organization_id=t.org, user_id=t.alice), True)
         assert await store.soft_delete(db, organization_id=t.org, user_id=t.alice,
@@ -338,7 +339,7 @@ def stubbed_pipeline(monkeypatch):
 
 async def test_chat_turns_persist_without_duplicating_the_question(tenants, stubbed_pipeline):
     t, chat = tenants, stubbed_pipeline.module.chat_service
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         first = await chat.chat(query="How much annual leave do I get?", conversation_id=None,
                                 user_id=str(t.alice), organization_id=t.org, db=db,
                                 use_semantic_cache=False)
@@ -354,7 +355,7 @@ async def test_chat_turns_persist_without_duplicating_the_question(tenants, stub
     ]
     assert len(stubbed_pipeline.titled) == 1, "auto-title once, after the first real answer"
 
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         conv = await store.get_owned(db, first["conversation_id"], organization_id=t.org, user_id=t.alice)
         messages, _ = await store.messages(db, conv)
     assert [m.role for m in messages] == ["user", "assistant", "user", "assistant"]
@@ -365,13 +366,13 @@ async def test_chat_turns_persist_without_duplicating_the_question(tenants, stub
 
 async def test_streamed_answers_persist_the_same_metadata(tenants, stubbed_pipeline):
     t, chat = tenants, stubbed_pipeline.module.chat_service
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         stream = await chat.chat(query="How much annual leave do I get?", conversation_id=None,
                                  user_id=str(t.alice), organization_id=t.org, db=db, stream=True)
         events = [event async for event in stream]
     conversation_id = events[0]["conversation_id"]
     assert [e["type"] for e in events] == ["metadata", "content", "done"]
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         conv = await store.get_owned(db, conversation_id, organization_id=t.org, user_id=t.alice)
         messages, _ = await store.messages(db, conv)
     assert messages[1].message_metadata["citations"], "stream path used to drop citations"
@@ -382,7 +383,7 @@ async def test_evaluation_store_writes_nothing(tenants, stubbed_pipeline):
     from app.services.generation.conversation_manager import InMemoryConversationStore
 
     t, chat = tenants, stubbed_pipeline.module.chat_service
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         result = await chat.chat(query="How much annual leave do I get?", conversation_id=None,
                                  user_id=str(t.alice), organization_id=t.org, db=db,
                                  use_semantic_cache=False, store=InMemoryConversationStore())
@@ -412,7 +413,7 @@ async def test_background_title_uses_tenant_chain_and_respects_renames(tenants, 
 
     auto = await _conversation(tenants)
     await conversation_titles.generate_title(tenants.org, auto.id, "How much leave?")
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         conv = await store.get_owned(db, auto.id, organization_id=tenants.org, user_id=tenants.alice)
     assert (conv.title, conv.title_source) == ("Annual Leave Entitlement", "auto")
     assert chains == [tenants.org]

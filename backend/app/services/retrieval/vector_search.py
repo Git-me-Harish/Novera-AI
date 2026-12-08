@@ -77,7 +77,10 @@ def _filters(
     document_ids: Optional[List[UUID]],
     document_filter: Optional[List[str]],
 ) -> tuple[str, dict]:
-    clauses = ["d.status = 'completed'", "d.organization_id = :organization_id"]
+    # Both the chunk's and its document's organization: the database also
+    # guarantees they match, and row-level security enforces the same rule.
+    clauses = ["d.status = 'completed'", "c.organization_id = :organization_id",
+               "d.organization_id = :organization_id"]
     params: dict[str, Any] = {"organization_id": organization_id}
     if doc_type:
         clauses.append("d.doc_type = :doc_type")
@@ -204,7 +207,9 @@ class VectorSearchService:
             JOIN chunks c ON c.document_id = t.document_id
                          AND c.chunk_index BETWEEN t.chunk_index - :span AND t.chunk_index + :span
                          AND c.id <> t.id
-            WHERE t.id = ANY(:ids) AND d.organization_id = :organization_id AND d.status = 'completed'
+            WHERE t.id = ANY(:ids) AND t.organization_id = :organization_id
+              AND c.organization_id = :organization_id
+              AND d.organization_id = :organization_id AND d.status = 'completed'
             """
             + ("AND c.section_title IS NOT DISTINCT FROM t.section_title " if same_section else "")
             + "ORDER BY t.id, c.chunk_index"
@@ -235,7 +240,8 @@ class VectorSearchService:
             [str(chunk_id)], db, organization_id, span=span, same_section=False
         )).get(str(chunk_id), [])
         sql = text(_SELECT + """ FROM chunks c JOIN documents d ON d.id = c.document_id
-                   WHERE c.id = :id AND d.organization_id = :organization_id""")
+                   WHERE c.id = :id AND c.organization_id = :organization_id
+                     AND d.organization_id = :organization_id""")
         async with db.begin_nested():
             target = (await db.execute(sql, {"id": chunk_id, "organization_id": organization_id})).mappings().first()
         if target is None:

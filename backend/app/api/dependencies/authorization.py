@@ -9,9 +9,12 @@ before every route's own dependencies. It looks the matched route up in
 * the caller's role lacks the route's permission;
 * a tenant route is called by someone who belongs to no organization.
 
-Handlers still scope every query to the caller's organization; this check
-decides whether they run at all. Neither trusts an organization id sent by
-the client: the organization always comes from the signed-in account.
+Once admitted, the request's database session is bound to the caller's
+organization, so row-level security (``app.db.row_security``) shows it only
+that organization's rows. Handlers still scope every query to the caller's
+organization as well; this check decides whether they run at all. Neither
+trusts an organization id sent by the client: the organization always comes
+from the signed-in account.
 """
 from __future__ import annotations
 
@@ -26,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api import route_policy as rp
 from app.api.dependencies.auth import _credentials_error, get_current_user, security_optional
 from app.core.permissions import permissions_for
+from app.db.row_security import bind_organization
 from app.db.session import get_db
 from app.models.user import User
 
@@ -59,6 +63,13 @@ def check_route_policy(request: Request, user: User) -> None:
         raise _forbidden("This account does not belong to an organization")
 
 
+async def admit(request: Request, user: User, db: AsyncSession) -> None:
+    """Refuse or admit ``user``; once admitted, the session sees only their organization's rows."""
+    check_route_policy(request, user)
+    if user.organization_id is not None:
+        await bind_organization(db, user.organization_id)
+
+
 async def enforce_route_policy(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(security_optional),
@@ -70,7 +81,7 @@ async def enforce_route_policy(
     if credentials is None:
         raise _credentials_error()
     user = await get_current_user(request, credentials, db)
-    check_route_policy(request, user)
+    await admit(request, user, db)
 
 
 def tenant_of(user: User) -> UUID:
@@ -80,4 +91,4 @@ def tenant_of(user: User) -> UUID:
     return user.organization_id
 
 
-__all__ = ["check_route_policy", "enforce_route_policy", "tenant_of"]
+__all__ = ["admit", "check_route_policy", "enforce_route_policy", "tenant_of"]

@@ -31,6 +31,7 @@ import pytest
 from sqlalchemy import text
 
 from app.api import route_policy as rp
+from app.db.row_security import system_session
 from app.db.session import AsyncSessionLocal, engine
 from tests import canary
 from tests.canary import bearer, leaked, snapshot
@@ -340,11 +341,14 @@ async def test_the_owner_can_read_their_own_resources(world, http, key):
 
 
 # ── retrieval: the search services never cross organizations ────────────────
+# Row-level security is lifted here so these prove the services' own
+# organization filter; the database layer is proven on its own below.
+APPLICATION_FILTER_ONLY = "test: the application's own organization filter, without row security"
 
 async def test_keyword_search_stays_inside_the_organization(world):
     from app.services.retrieval.keyword_search import keyword_search_service
 
-    async with AsyncSessionLocal() as db:
+    async with system_session(APPLICATION_FILTER_ONLY) as db:
         own = await keyword_search_service.search_keywords(world.acme.marker, db, world.acme.org.id)
         foreign = await keyword_search_service.search_keywords(world.birch.marker, db, world.acme.org.id)
     assert [str(c["chunk_id"] if "chunk_id" in c else c["id"]) for c in own] == [str(world.acme.chunk.id)]
@@ -354,7 +358,7 @@ async def test_keyword_search_stays_inside_the_organization(world):
 async def test_vector_search_stays_inside_the_organization(world):
     from app.services.retrieval.vector_search import vector_search_service
 
-    async with AsyncSessionLocal() as db:
+    async with system_session(APPLICATION_FILTER_ONLY) as db:
         own = await vector_search_service.search_similar_chunks(
             canary.embedding_for(world.acme.axis), db, world.acme.org.id, top_k=50)
         foreign = await vector_search_service.search_similar_chunks(
@@ -367,7 +371,7 @@ async def test_vector_search_stays_inside_the_organization(world):
 async def test_neighbour_lookup_refuses_foreign_chunks(world):
     from app.services.retrieval.vector_search import vector_search_service
 
-    async with AsyncSessionLocal() as db:
+    async with system_session(APPLICATION_FILTER_ONLY) as db:
         batch = await vector_search_service.get_neighbors_batch([str(world.birch.chunk.id)], db, world.acme.org.id)
         single = await vector_search_service.get_chunk_neighbors(world.birch.chunk.id, db, world.acme.org.id)
     assert batch == {} and single == []
@@ -376,7 +380,7 @@ async def test_neighbour_lookup_refuses_foreign_chunks(world):
 async def test_a_suspended_organizations_documents_are_still_its_own(world):
     from app.services.retrieval.keyword_search import keyword_search_service
 
-    async with AsyncSessionLocal() as db:
+    async with system_session(APPLICATION_FILTER_ONLY) as db:
         found = await keyword_search_service.search_keywords(world.cobalt.marker, db, world.acme.org.id)
     assert found == []
 

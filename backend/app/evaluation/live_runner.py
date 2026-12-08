@@ -17,7 +17,7 @@ from typing import Any
 from uuid import UUID
 
 from app.core.config import settings
-from app.db.session import AsyncSessionLocal
+from app.db.row_security import organization_session
 from app.evaluation.metrics import evidence_cover, evidence_matches
 from app.evaluation.runner import load_jsonl
 from app.evaluation.schemas import GoldenExample
@@ -110,7 +110,7 @@ async def collect_retrieval(examples: list[GoldenExample]) -> list[dict[str, Any
         started = time.perf_counter()
         prediction: dict[str, Any] = {"id": example.id, "retrieved": [], "answer": "", "mode": "retrieval_only"}
         try:
-            async with AsyncSessionLocal() as db:
+            async with organization_session(UUID(example.tenant)) as db:
                 result = await retrieval_pipeline.retrieve(
                     query=example.question, db=db, organization_id=UUID(example.tenant)
                 )
@@ -184,7 +184,7 @@ async def collect_predictions(
         }
         try:
             organization_id = UUID(example.tenant)
-            async with AsyncSessionLocal() as db:
+            async with organization_session(organization_id) as db:
                 # Drive the exact request path users hit: input guardrails,
                 # classification, reformulation, retrieval, generation and the
                 # output policy. Each question gets a fresh conversation, and
@@ -215,7 +215,7 @@ async def collect_predictions(
             prediction["sources"] = result.get("sources", [])
             prediction["source_count"] = len(prediction["sources"])
             prediction["retrieval_metadata"] = retrieval_metadata
-            async with AsyncSessionLocal() as db:
+            async with organization_session(organization_id) as db:
                 prediction["pre_rerank_retrieved"] = await _pre_rerank_items(
                     db, example, retrieval_metadata.get("pre_rerank_chunk_ids", [])
                 )
