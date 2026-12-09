@@ -25,6 +25,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -97,6 +98,7 @@ class Document(Base):
     chunks = relationship(
         "Chunk",
         back_populates="document",
+        foreign_keys="Chunk.document_id",
         cascade="all, delete-orphan",
         lazy="select",
         order_by="Chunk.position",
@@ -105,6 +107,8 @@ class Document(Base):
     __table_args__ = (
         # FIX: composite unique — same file can exist in different orgs
         UniqueConstraint("file_hash", "organization_id", name="uq_doc_hash_org"),
+        # Lets chunks reference (document, organization) together.
+        UniqueConstraint("id", "organization_id", name="uq_documents_id_organization"),
         Index("idx_doc_type_dept", "doc_type", "department"),
         Index("idx_status_upload", "status", "upload_date"),
         Index("idx_metadata_gin", "metadata", postgresql_using="gin"),
@@ -127,7 +131,16 @@ class Chunk(Base):
         nullable=False,
         index=True,
     )
-    document = relationship("Document", back_populates="chunks")
+    document = relationship("Document", back_populates="chunks", foreign_keys=[document_id])
+    # The chunk's own organization, always its document's (enforced by
+    # fk_chunks_document_same_organization). Row-level security and retrieval
+    # filter on it directly.
+    organization_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE", name="fk_chunks_organization"),
+        nullable=False,
+        index=True,
+    )
 
     # Content. These names are the canonical database contract used by the
     # ingestion and retrieval SQL. Keep them aligned with the initial schema
@@ -175,6 +188,12 @@ class Chunk(Base):
     chunk_metadata = Column("metadata", JSONB, nullable=False, default=dict)
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["document_id", "organization_id"],
+            ["documents.id", "documents.organization_id"],
+            ondelete="CASCADE",
+            name="fk_chunks_document_same_organization",
+        ),
         # Ordered chunk retrieval
         Index("idx_chunk_doc_position", "document_id", "position"),
 

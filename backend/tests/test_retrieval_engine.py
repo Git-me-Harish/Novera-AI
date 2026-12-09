@@ -92,13 +92,14 @@ def _vec(axis: int, weight: float = 1.0):
 
 @pytest.fixture
 async def corpus():
-    from app.db.session import AsyncSessionLocal, engine
+    from app.db.session import engine
+    from tests.direct_db import direct_session
     from app.models.document import Chunk, Document
     from app.models.organization import Organization
 
     await engine.dispose()
     try:
-        async with AsyncSessionLocal() as db:
+        async with direct_session() as db:
             await db.execute(text("SELECT search_vector FROM chunks LIMIT 1"))
     except Exception as exc:  # pragma: no cover - environment dependent
         pytest.skip(f"PostgreSQL with migrations not available: {type(exc).__name__}")
@@ -112,21 +113,21 @@ async def corpus():
                  embedding_dimensions=embedding_service.dimensions)
     chunks = [
         # Tenant 0, document 0: index 0-1 share a section; index 2 is another section.
-        Chunk(id=uuid4(), document_id=docs[0].id, chunk_index=0, section_title="Repayment schedule",
+        Chunk(id=uuid4(), document_id=docs[0].id, organization_id=docs[0].organization_id, chunk_index=0, section_title="Repayment schedule",
               content="Borrowers repay in weekly instalments.", embedding=_vec(0), **stamp),
-        Chunk(id=uuid4(), document_id=docs[0].id, chunk_index=1, section_title="Repayment schedule",
+        Chunk(id=uuid4(), document_id=docs[0].id, organization_id=docs[0].organization_id, chunk_index=1, section_title="Repayment schedule",
               content="Late instalments are followed up within two days.", embedding=_vec(0, 0.9), **stamp),
-        Chunk(id=uuid4(), document_id=docs[0].id, chunk_index=2, section_title="Office hours",
+        Chunk(id=uuid4(), document_id=docs[0].id, organization_id=docs[0].organization_id, chunk_index=2, section_title="Office hours",
               content="Branches open at nine and the repayment desk closes at five.", embedding=_vec(5), **stamp),
         # Same tenant, vector from another embedding model: never compared.
-        Chunk(id=uuid4(), document_id=docs[0].id, chunk_index=3, section_title="Old",
+        Chunk(id=uuid4(), document_id=docs[0].id, organization_id=docs[0].organization_id, chunk_index=3, section_title="Old",
               content="Old vector.", embedding=_vec(0), embedding_provider="google",
               embedding_model="models/old", embedding_dimensions=settings.embedding_dimensions),
         # Another tenant with an identical vector: never visible.
-        Chunk(id=uuid4(), document_id=docs[1].id, chunk_index=0, section_title="Repayment schedule",
+        Chunk(id=uuid4(), document_id=docs[1].id, organization_id=docs[1].organization_id, chunk_index=0, section_title="Repayment schedule",
               content="Other tenant repayment secret.", embedding=_vec(0), **stamp),
     ]
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         db.add_all(orgs)
         await db.flush()
         db.add_all(docs)
@@ -134,17 +135,17 @@ async def corpus():
         db.add_all(chunks)
         await db.commit()
     yield SimpleNamespace(org=orgs[0].id, other_org=orgs[1].id, chunks=chunks, doc=docs[0].id)
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         await db.execute(delete(Organization).where(Organization.id.in_([o.id for o in orgs])))
         await db.commit()
     await engine.dispose()
 
 
 async def test_vector_search_is_tenant_and_model_isolated(corpus):
-    from app.db.session import AsyncSessionLocal
+    from tests.direct_db import direct_session
     from app.services.retrieval.vector_search import vector_search_service
 
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         hits = await vector_search_service.search_similar_chunks(_vec(0), db, corpus.org, top_k=10)
     contents = [h["content"] for h in hits]
     assert contents[0] == "Borrowers repay in weekly instalments."
@@ -153,10 +154,10 @@ async def test_vector_search_is_tenant_and_model_isolated(corpus):
 
 
 async def test_keyword_search_weights_section_titles_and_isolates_tenants(corpus):
-    from app.db.session import AsyncSessionLocal
+    from tests.direct_db import direct_session
     from app.services.retrieval.keyword_search import keyword_search_service
 
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         hits = await keyword_search_service.search_keywords("repayment", db, corpus.org, top_k=10)
     contents = [h["content"] for h in hits]
     # "repayment" is in the section title of the first two (weight A) and only
@@ -167,43 +168,43 @@ async def test_keyword_search_weights_section_titles_and_isolates_tenants(corpus
 
 
 async def test_neighbours_are_batched_and_stay_in_section(corpus):
-    from app.db.session import AsyncSessionLocal
+    from tests.direct_db import direct_session
     from app.services.retrieval.vector_search import vector_search_service
 
     first, second = str(corpus.chunks[0].id), str(corpus.chunks[1].id)
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         neighbours = await vector_search_service.get_neighbors_batch([first, second], db, corpus.org)
     assert [n["chunk_id"] for n in neighbours[first]] == [second]
     # chunk 1's other neighbour (index 2) is a different section.
     assert [n["chunk_id"] for n in neighbours[second]] == [first]
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         assert await vector_search_service.get_neighbors_batch([first], db, corpus.other_org) == {}
 
 
 async def test_failed_search_does_not_roll_back_the_request(corpus):
     """Searches used to call session.rollback() on error, discarding anything
     the request had already written in that transaction."""
-    from app.db.session import AsyncSessionLocal
+    from tests.direct_db import direct_session
     from app.models.document import Chunk
     from app.services.retrieval.vector_search import vector_search_service
 
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         await db.execute(text("UPDATE chunks SET title = 'kept' WHERE id = :id"), {"id": corpus.chunks[2].id})
         assert await vector_search_service.search_similar_chunks([0.1, 0.2], db, corpus.org) == []  # wrong size
         await db.commit()
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         assert (await db.execute(select(Chunk.title).where(Chunk.id == corpus.chunks[2].id))).scalar_one() == "kept"
 
 
 async def test_hybrid_survives_embedding_outage_with_keyword_results(corpus, monkeypatch):
-    from app.db.session import AsyncSessionLocal
+    from tests.direct_db import direct_session
     from app.services.retrieval.hybrid_search import hybrid_search_service
 
     async def down(_query):
         raise RuntimeError("provider down")
 
     monkeypatch.setattr(embedding_service, "embed_query", down)
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         hits = await hybrid_search_service.search_with_context_expansion(
             query="weekly repayment", db=db, organization_id=corpus.org, top_k=5)
     assert hits and all("keyword" in h.get("retrieval_method", []) or h.get("is_expanded_context") for h in hits)

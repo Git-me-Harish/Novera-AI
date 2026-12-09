@@ -22,7 +22,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 
-from app.db.session import AsyncSessionLocal
+from app.db.row_security import system_session
 from app.evaluation.metrics import _set
 from app.models.document import Chunk, Document
 
@@ -87,7 +87,7 @@ def best_quote(content: str, answers: list[str]) -> str:
 async def anchor(path: Path, tighten: bool = False) -> tuple[int, int]:
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     ids = {cid for row in rows if not row.get("evidence") for cid in row.get("relevant_chunk_ids", [])}
-    async with AsyncSessionLocal() as db:
+    async with system_session("anchor golden-set evidence to chunk text") as db:
         found = (await db.execute(
             select(Chunk.id, Chunk.content, Chunk.page_numbers, Document.id.label("doc_id"), Document.filename)
             .join(Document, Document.id == Chunk.document_id)

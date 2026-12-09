@@ -22,6 +22,10 @@ class FakeSession:
     def __init__(self, org):
         self.org = org
         self.commits = 0
+        self.info = {}  # row-level security records the bound organization here
+
+    def in_transaction(self):
+        return False
 
     async def execute(self, statement):
         # select(Organization) -> the row; select(Organization.settings) -> the column.

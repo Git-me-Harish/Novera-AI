@@ -40,7 +40,7 @@ async def _reviewer(db, organization_id: UUID, email: str):
 
 
 async def _import(args) -> int:
-    from app.db.session import AsyncSessionLocal
+    from app.db.row_security import organization_session
     from app.evaluation.schemas import GoldenExample
     from app.services.evaluation import service
 
@@ -55,7 +55,7 @@ async def _import(args) -> int:
         if (example.metadata or {}).get("review_status", "APPROVED").upper() != "APPROVED":
             raise SystemExit(f"line {number}: example {example.id} is not approved; review it in the app instead")
         rows.append(example.model_dump(mode="json"))
-    async with AsyncSessionLocal() as db:
+    async with organization_session(org) as db:
         user = await _reviewer(db, org, args.reviewer)
         if args.set:
             eval_set = await service.get_set(db, UUID(args.set), org)
@@ -70,11 +70,11 @@ async def _import(args) -> int:
 
 
 async def _draft(args) -> int:
-    from app.db.session import AsyncSessionLocal
+    from app.db.row_security import organization_session
     from app.services.evaluation import service
 
     org, set_id = UUID(args.org), UUID(args.set)
-    async with AsyncSessionLocal() as db:
+    async with organization_session(org) as db:
         eval_set = await service.get_set(db, set_id, org, lock=True)
         service.require_draft(eval_set)
         eval_set.generation = {"state": "running", "heartbeat": service._now().isoformat()}
@@ -85,12 +85,12 @@ async def _draft(args) -> int:
 
 
 async def _export(args) -> int:
-    from app.db.session import AsyncSessionLocal
+    from app.db.row_security import organization_session
     from app.models.evaluation import EvalCase
     from app.services.evaluation import service
 
     org, set_id = UUID(args.org), UUID(args.set)
-    async with AsyncSessionLocal() as db:
+    async with organization_session(org) as db:
         eval_set = await service.get_set(db, set_id, org)
         cases = (await db.execute(select(EvalCase).where(EvalCase.set_id == set_id))).scalars().all()
         examples = service.export_examples(eval_set, cases)

@@ -184,3 +184,8 @@ def on_connect(dbapi_conn, connection_record):
 
 
 __all__ = ["engine", "AsyncSessionLocal", "Base", "get_db", "init_db", "close_db"]
+
+
+# Row-level security: registers the hook that tells each transaction which
+# organization it acts for. Imported last because it uses this module.
+from app.db import row_security  # noqa: E402,F401

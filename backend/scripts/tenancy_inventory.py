@@ -271,10 +271,11 @@ def _inspect_files(upload_dir: Path, documents, user_orgs: dict) -> dict:
 
 async def run(show_names: bool, upload_dir: str | None) -> dict:
     from app.core.config import settings
-    from app.db.session import AsyncSessionLocal, engine
+    from app.db.row_security import system_session
+    from app.db.session import engine
 
     engine.sync_engine.echo = False  # DEBUG=true would print SQL into the report
-    async with AsyncSessionLocal() as db:
+    async with system_session("tenancy inventory (read only)") as db:
         async with db.begin():
             report = await _collect(db, show_names)
     documents = report.pop("_documents")

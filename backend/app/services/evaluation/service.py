@@ -234,9 +234,9 @@ async def start_generation(db: AsyncSession, eval_set: EvalSet) -> dict[str, Any
 
 
 async def _run_generation(set_id: UUID, organization_id: UUID) -> None:
-    from app.db.session import AsyncSessionLocal
+    from app.db.row_security import organization_session
 
-    async with AsyncSessionLocal() as db:
+    async with organization_session(organization_id) as db:
         try:
             await generate_drafts(db, set_id, organization_id)
         except Exception as exc:  # recorded on the set; the page shows it

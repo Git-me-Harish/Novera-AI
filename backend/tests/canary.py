@@ -29,7 +29,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import text
 
 from app.core.security import create_access_token, get_password_hash
-from app.db.session import AsyncSessionLocal
+from app.db.row_security import system_session
 from app.models.conversation import Conversation, ConversationMessage
 from app.models.document import Chunk, Document
 from app.models.evaluation import EvalCase, EvalSet
@@ -123,7 +123,7 @@ def _tenant(name: str, tag: str, axis: int, files: Path, *, active: bool = True)
                         file_size_bytes=len(body), file_hash=uuid4().hex, doc_type="policy",
                         department="lending", status="completed", total_chunks=1, total_pages=1,
                         uploaded_by=owner.id)
-    chunk = Chunk(id=uuid4(), document_id=document.id, content=body, content_length=len(body),
+    chunk = Chunk(id=uuid4(), document_id=document.id, organization_id=org.id, content=body, content_length=len(body),
                   token_count=16, chunk_type="text", page_numbers=[1], section_title="Loans",
                   position=0, chunk_index=0, embedding=embedding_for(axis),
                   embedding_provider=embedding_service.provider,
@@ -168,7 +168,7 @@ async def build_world(files: Path) -> SimpleNamespace:
     home = Organization(id=uuid4(), name=f"canary-platform-{tag}", slug=f"canary-platform-{tag}",
                         display_name="Canary platform home")
     platform = _user(home.id, "super_admin", f"platform-{tag}.canary.invalid", "platform")
-    async with AsyncSessionLocal() as db:
+    async with system_session("test: build the canary organizations") as db:
         for layer in range(4):
             for rows in (acme_rows, birch_rows, cobalt_rows):
                 db.add_all(rows[layer])
@@ -190,7 +190,7 @@ _BY_ORG = [
 
 async def destroy_world(world: SimpleNamespace) -> None:
     orgs = [str(t.org.id) for t in world.tenants] + [str(world.home.id)]
-    async with AsyncSessionLocal() as db:
+    async with system_session("test: remove the canary organizations") as db:
         users = "SELECT id FROM users WHERE organization_id = ANY(CAST(:orgs AS uuid[]))"
         docs = "SELECT id FROM documents WHERE organization_id = ANY(CAST(:orgs AS uuid[]))"
         for sql in (
@@ -214,7 +214,7 @@ _OWNED = {
     "organizations": "id = :org",
     "users": "organization_id = :org",
     "documents": "organization_id = :org",
-    "chunks": "document_id IN (SELECT id FROM documents WHERE organization_id = :org)",
+    "chunks": "organization_id = :org",
     "chunk_edit_history": "document_id IN (SELECT id FROM documents WHERE organization_id = :org)",
     "conversations": "organization_id = :org",
     "conversation_messages": "organization_id = :org",
@@ -232,7 +232,7 @@ _OWNED = {
 async def snapshot(org_id: UUID) -> dict[str, str]:
     """A fingerprint of every row the organization owns, table by table."""
     result = {}
-    async with AsyncSessionLocal() as db:
+    async with system_session("test: fingerprint an organization's rows") as db:
         for table, where in _OWNED.items():
             result[table] = (await db.execute(
                 text(f"SELECT count(*) || ':' || md5(coalesce(string_agg(t::text, '|' ORDER BY t::text), '')) "

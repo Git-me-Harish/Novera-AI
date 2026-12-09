@@ -203,7 +203,8 @@ def _fake_complete(prompt: str) -> str:
 @pytest.fixture
 async def org_with_documents():
     from app.core.config import settings
-    from app.db.session import AsyncSessionLocal, engine
+    from app.db.session import engine
+    from tests.direct_db import direct_session
     from app.models.document import Chunk, Document
     from app.models.organization import Organization
     from app.models.tenancy import AuditEvent
@@ -211,7 +212,7 @@ async def org_with_documents():
 
     await engine.dispose()
     try:
-        async with AsyncSessionLocal() as db:
+        async with direct_session() as db:
             await db.execute(text("SELECT 1 FROM eval_sets LIMIT 1"))
     except Exception as exc:  # pragma: no cover - environment dependent
         pytest.skip(f"PostgreSQL with migrations not available: {type(exc).__name__}")
@@ -224,11 +225,11 @@ async def org_with_documents():
                      original_filename=f"Manual-{d}.pdf", file_path="/dev/null", file_size_bytes=1,
                      file_hash=f"{tag}{d}", doc_type="policy", status="completed") for d in range(2)]
     dims = settings.embedding_dimensions
-    chunks = [Chunk(id=uuid4(), document_id=docs[d].id, chunk_index=i, page_numbers=[i + 1],
+    chunks = [Chunk(id=uuid4(), document_id=docs[d].id, organization_id=docs[d].organization_id, chunk_index=i, page_numbers=[i + 1],
                     content=_passage_text(i, d),
                     embedding=[0.01 * (i + 1 + d)] + [0.1] * (dims - 1))
               for d in range(2) for i in range(6)]
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         db.add_all(orgs)
         await db.flush()
         db.add_all(admins + docs)
@@ -236,7 +237,7 @@ async def org_with_documents():
         db.add_all(chunks)
         await db.commit()
     yield SimpleNamespace(org=orgs[0].id, other_org=orgs[1].id, admin=admins[0], other_admin=admins[1], docs=docs)
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         await db.execute(delete(AuditEvent).where(AuditEvent.organization_id.in_([o.id for o in orgs])))
         await db.execute(delete(Document).where(Document.id.in_([d.id for d in docs])))
         await db.execute(delete(User).where(User.id.in_([u.id for u in admins])))
@@ -255,7 +256,7 @@ def _client(user):
 
 
 async def test_draft_review_freeze_export_end_to_end(org_with_documents):
-    from app.db.session import AsyncSessionLocal
+    from tests.direct_db import direct_session
     from app.main import app
     from app.models.evaluation import EvalCase
 
@@ -265,7 +266,7 @@ async def test_draft_review_freeze_export_end_to_end(org_with_documents):
             created = (await client.post("/api/v1/evaluation/sets", json={"name": "Lending v1", "target_size": 14})).json()
             assert created["version"] == 1 and sum(c["target"] for c in created["categories"]) == 14
 
-            async with AsyncSessionLocal() as db:
+            async with direct_session() as db:
                 progress = await service.generate_drafts(db, __import__("uuid").UUID(created["id"]), t.org,
                                                          complete=_complete_async, seed=7)
             assert progress["written"] >= 14 and progress["calls"] <= progress["wanted"] * drafting.MAX_CALLS_FACTOR + 5
@@ -325,7 +326,7 @@ async def test_draft_review_freeze_export_end_to_end(org_with_documents):
                 v2 = (await client2.post("/api/v1/evaluation/sets", json={"copy_from": created["id"]})).json()
                 assert v2["version"] == 2 and v2["totals"]["approved"] == frozen["totals"]["approved"]
 
-        async with AsyncSessionLocal() as db:
+        async with direct_session() as db:
             origins = set((await db.execute(select(EvalCase.origin).where(EvalCase.organization_id == t.org))).scalars())
             assert origins == {"generated", "imported"}
     finally:
@@ -337,10 +338,10 @@ async def _complete_async(prompt: str) -> str:
 
 
 async def test_import_marks_reviewed_examples_approved(org_with_documents):
-    from app.db.session import AsyncSessionLocal
+    from tests.direct_db import direct_session
 
     t = org_with_documents
-    async with AsyncSessionLocal() as db:
+    async with direct_session() as db:
         eval_set = await service.create_set(db, organization_id=t.org, user_id=t.admin.id, name="v1")
         added = await service.import_examples(db, eval_set, [
             {"id": "DRAFT-001", "question": "Q one?", "expected_answer": "A.", "answer_type": "list",

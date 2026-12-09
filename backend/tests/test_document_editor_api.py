@@ -23,6 +23,10 @@ class FakeSession:
         self.row = row
         self.added = []
         self.commits = 0
+        self.info = {}  # row-level security records the bound organization here
+
+    def in_transaction(self):
+        return False
 
     async def execute(self, statement):
         return SimpleNamespace(scalar_one_or_none=lambda: self.row)

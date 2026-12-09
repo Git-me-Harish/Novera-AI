@@ -15,6 +15,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 
+from app.db.row_security import system_scope
 from app.models.document import Chunk, Document
 from app.models.organization import Organization
 from app.models.user import RefreshToken, User
@@ -80,20 +81,23 @@ async def delete_permanently(db: AsyncSession, org: Organization, *, actor: User
     if confirm_name != org.name:
         raise LifecycleError("Confirmation does not match the organization name")
 
-    documents = (await db.execute(
-        select(Document.id, Document.file_path).where(Document.organization_id == org.id)
-    )).all()
-    doc_ids = [doc_id for doc_id, _ in documents]
-    file_paths = [Path(path) for _, path in documents if path]
+    # The platform account sees no customer content; deleting it is the one
+    # place it has to, so row security is lifted for exactly these rows.
+    async with system_scope(db, f"permanent deletion of organization {org.id}"):
+        documents = (await db.execute(
+            select(Document.id, Document.file_path).where(Document.organization_id == org.id)
+        )).all()
+        doc_ids = [doc_id for doc_id, _ in documents]
+        file_paths = [Path(path) for _, path in documents if path]
+        # Bulk deletes in dependency order; conversations, invitations,
+        # customization and the org's own audit rows cascade from organizations.
+        if doc_ids:
+            await db.execute(delete(Chunk).where(Chunk.document_id.in_(doc_ids)))
+            await db.execute(delete(Document).where(Document.id.in_(doc_ids)))
     member_ids = [uid for (uid,) in (await db.execute(
         select(User.id).where(User.organization_id == org.id)
     )).all()]
 
-    # Bulk deletes in dependency order; conversations, invitations,
-    # customization and the org's own audit rows cascade from organizations.
-    if doc_ids:
-        await db.execute(delete(Chunk).where(Chunk.document_id.in_(doc_ids)))
-        await db.execute(delete(Document).where(Document.id.in_(doc_ids)))
     if member_ids:
         await db.execute(delete(RefreshToken).where(RefreshToken.user_id.in_(member_ids)))
         await db.execute(delete(User).where(User.id.in_(member_ids)))
