@@ -51,13 +51,30 @@ def invitation_dict(inv: OrganizationInvitation) -> dict[str, Any]:
 
 
 async def create(
-    db: AsyncSession, *, actor: User, organization_id: UUID, email: str, role: str = "user"
+    db: AsyncSession, *, actor: Any, organization_id: UUID, email: str, role: str = "user"
 ) -> tuple[OrganizationInvitation, str]:
-    """Create an invitation and return it with the one-time token."""
-    email = email.strip().lower()
+    """An organization administrator invites someone; returns the invitation and its one-time token."""
     if role not in INVITABLE_ROLES:
         raise InvitationError("Invalid role")
     assert_can_grant(actor, role)
+    return await _create(db, actor=actor, organization_id=organization_id, email=email, role=role)
+
+
+async def create_owner_invitation(
+    db: AsyncSession, *, actor: Any, organization_id: UUID, email: str
+) -> tuple[OrganizationInvitation, str]:
+    """The platform invites an organization's owner (how a new organization gets its first one).
+
+    Only platform staff call this (the route needs ``platform.tenants.manage``);
+    nobody inside an organization can appoint an owner.
+    """
+    return await _create(db, actor=actor, organization_id=organization_id, email=email, role="org_admin")
+
+
+async def _create(
+    db: AsyncSession, *, actor: Any, organization_id: UUID, email: str, role: str
+) -> tuple[OrganizationInvitation, str]:
+    email = email.strip().lower()
     if (await db.execute(select(User.id).where(func.lower(User.email) == email))).first():
         # Accounts belong to exactly one organization.
         raise InvitationError("This email already has an account")

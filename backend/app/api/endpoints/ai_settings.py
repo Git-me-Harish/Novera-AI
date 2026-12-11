@@ -17,7 +17,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies.authorization import tenant_of
-from app.api.dependencies.auth import get_current_org_admin
+from app.api.dependencies.auth import get_current_admin_user
+from app.core.principal import Principal
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.organization import Organization
@@ -125,7 +126,7 @@ def _public_view(org: Organization) -> dict:
 
 
 @router.get("/ai/providers")
-async def list_providers(_: User = Depends(get_current_org_admin)):
+async def list_providers(_: Principal = Depends(get_current_admin_user)):
     """Supported providers and their capabilities. Contains no model names."""
     return {"providers": catalog()}
 
@@ -134,7 +135,7 @@ async def list_providers(_: User = Depends(get_current_org_admin)):
 async def get_ai_settings(
     organization_id: Optional[UUID] = Query(None),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_org_admin),
+    user: Principal = Depends(get_current_admin_user),
 ):
     return _public_view(await _target_org(user, organization_id, db))
 
@@ -145,7 +146,7 @@ async def update_ai_settings(
     request: Request,
     organization_id: Optional[UUID] = Query(None),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_org_admin),
+    user: Principal = Depends(get_current_admin_user),
 ):
     org = await _target_org(user, organization_id, db)
     previous = _stored(org)
@@ -199,7 +200,7 @@ async def reset_ai_settings(
     request: Request,
     organization_id: Optional[UUID] = Query(None),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_org_admin),
+    user: Principal = Depends(get_current_admin_user),
 ):
     org = await _target_org(user, organization_id, db)
     org.settings = {k: v for k, v in (org.settings or {}).items() if k != "ai"}
@@ -239,7 +240,7 @@ async def test_chat_model(
     body: ProbeInput,
     organization_id: Optional[UUID] = Query(None),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_org_admin),
+    user: Principal = Depends(get_current_admin_user),
 ):
     """Send one tiny request to verify a model before saving it."""
     if not body.model:
@@ -267,7 +268,7 @@ async def discover_models(
     body: ProbeInput,
     organization_id: Optional[UUID] = Query(None),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_org_admin),
+    user: Principal = Depends(get_current_admin_user),
 ):
     """List models available to the given credentials, live from the provider."""
     org = await _target_org(user, organization_id, db)

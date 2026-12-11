@@ -16,13 +16,15 @@ const ConversationContext = createContext<ConversationContextType | undefined>(u
 const RECENT_LIMIT = 30;
 
 export function ConversationProvider({ children }: { children: ReactNode }) {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isPlatform } = useAuth();
+  // Platform accounts have no conversations: they work in no organization.
+  const hasConversations = isAuthenticated && !isPlatform;
   const [currentConversationId, setCurrentConversationId] = useState<string | null>(null);
   const [recent, setRecent] = useState<ConversationSummary[]>([]);
   const [recentLoading, setRecentLoading] = useState(false);
 
   const refreshRecent = useCallback(async () => {
-    if (!isAuthenticated) return;
+    if (!hasConversations) return;
     setRecentLoading(true);
     try {
       setRecent((await api.listConversations({ limit: RECENT_LIMIT })).items);
@@ -31,12 +33,12 @@ export function ConversationProvider({ children }: { children: ReactNode }) {
     } finally {
       setRecentLoading(false);
     }
-  }, [isAuthenticated]);
+  }, [hasConversations]);
 
   useEffect(() => {
-    if (isAuthenticated) refreshRecent();
+    if (hasConversations) refreshRecent();
     else setRecent([]);
-  }, [isAuthenticated, refreshRecent]);
+  }, [hasConversations, refreshRecent]);
 
   const value = useMemo(
     () => ({ currentConversationId, setCurrentConversationId, recent, recentLoading, refreshRecent }),

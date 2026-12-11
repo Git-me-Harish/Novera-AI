@@ -256,7 +256,7 @@ class Settings(BaseSettings):
     # Tenancy:
     # invite_only: org admins invite people (default, safe for shared tenants)
     # self_serve:  sign-up creates a NEW organization owned by the new user
-    # disabled:    no sign-up; super admins provision everything
+    # disabled:    no sign-up; Novera's staff create organizations in the platform console
     # Sign-up never places a stranger inside an existing organization.
     registration_mode: str = Field(default="invite_only", pattern="^(invite_only|self_serve|disabled)$")
     invitation_expire_days: int = Field(default=7, ge=1, le=90)
@@ -267,7 +267,7 @@ class Settings(BaseSettings):
         default=None, pattern=r"^[0-9a-fA-F-]{36}$")
     audit_retention_days: int = Field(default=365, ge=30, le=3650)
     # Per-organization request limits (per minute unless noted); an
-    # organization can be given different values by a super admin.
+    # organization can be given different values in the platform console.
     org_rate_limit_chat_per_minute: int = Field(default=600, ge=1)
     org_rate_limit_upload_per_minute: int = Field(default=60, ge=1)
     org_rate_limit_api_per_minute: int = Field(default=3000, ge=1)

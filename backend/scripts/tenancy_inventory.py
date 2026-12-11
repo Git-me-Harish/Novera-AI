@@ -75,12 +75,12 @@ CONSISTENCY_CHECKS = {
     "audit_events_by_someone_in_another_org": """
         SELECT count(*) FROM audit_events a JOIN users u ON u.id = a.actor_user_id
         WHERE a.organization_id IS NOT NULL AND u.organization_id IS DISTINCT FROM a.organization_id
-          AND u.role <> 'super_admin'""",
+          AND u.role NOT IN ('platform', 'super_admin')""",
     "organizations_with_more_than_one_branding_row": """
         SELECT count(*) FROM (SELECT organization_id FROM organization_customizations
         GROUP BY organization_id HAVING count(*) > 1) x""",
     "people_without_an_org_who_are_not_platform_accounts": """
-        SELECT count(*) FROM users WHERE organization_id IS NULL AND role <> 'super_admin'""",
+        SELECT count(*) FROM users WHERE organization_id IS NULL AND role NOT IN ('platform', 'super_admin')""",
     "inactive_people_with_live_refresh_tokens": """
         SELECT count(DISTINCT u.id) FROM users u JOIN refresh_tokens r ON r.user_id = u.id
         WHERE NOT u.is_active AND NOT r.revoked AND r.expires_at > now()""",
@@ -116,7 +116,7 @@ TABLES = [
     "organizations", "users", "documents", "chunks", "chunk_edit_history", "conversations",
     "conversation_messages", "eval_sets", "eval_cases", "organization_invitations",
     "organization_customizations", "response_cache_entries", "audit_events", "refresh_tokens",
-    "password_reset_tokens", "email_verification_tokens",
+    "password_reset_tokens", "email_verification_tokens", "platform_role_assignments",
 ]
 
 
@@ -185,7 +185,8 @@ async def _collect(db, show_names: bool) -> dict:
 
     platform_accounts = {
         _key(org_id): int(count) for org_id, count in (await read.rows("platform_accounts",
-            "SELECT organization_id, count(*) FROM users WHERE role = 'super_admin' GROUP BY 1"
+            # 'super_admin' before the platform-roles migration, 'platform' after it.
+            "SELECT organization_id, count(*) FROM users WHERE role IN ('platform', 'super_admin') GROUP BY 1"
         ) or [])
     }
     checks = {}

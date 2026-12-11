@@ -12,8 +12,8 @@ from app.api import route_policy as rp
 from app.api.dependencies import auth as auth_deps
 from app.main import app
 
-SIGNED_IN = {auth_deps.get_current_user}
-ADMIN = {auth_deps.get_current_admin_user, auth_deps.get_current_org_admin}
+SIGNED_IN = {auth_deps.get_current_user, auth_deps.get_principal}
+ADMIN = {auth_deps.get_current_admin_user, auth_deps.get_current_admin_user}
 OPTIONAL = {auth_deps.get_optional_user}
 
 
@@ -88,6 +88,13 @@ def test_dependencies_match_the_policy(key):
             + ("an administrator permission but members can call it" if needs_admin
                else "a member permission but the route requires an administrator")
         )
+    if policy.access is rp.Access.PLATFORM:
+        declared = {getattr(c, "platform_permission", None) for c in calls} - {None}
+        assert declared == {policy.permission}, (
+            f"{key} is declared {policy.permission} but its handler requires {sorted(declared) or 'no platform permission'}"
+        )
+    elif any(getattr(c, "platform_permission", None) for c in calls):
+        pytest.fail(f"{key} requires a platform permission but is declared {policy.access.value}")
     if policy.access is rp.Access.DEVELOPMENT and not policy.conditional:
         names = {getattr(c, "__name__", "") for c in calls}
         assert "_require_debug_mode" in names, f"{key} is declared development-only but has no guard"
@@ -111,12 +118,27 @@ def test_roles_hold_only_catalogue_permissions():
         assert permissions <= catalogue, f"{role}: {sorted(permissions - catalogue)}"
 
 
-def test_the_platform_role_holds_no_tenant_permission():
-    from app.core.permissions import permissions_for
+def test_platform_roles_hold_no_tenant_permission():
+    from app.core.permissions import PLATFORM_ROLE_PERMISSIONS, permissions_for
 
-    assert not permissions_for("super_admin") & rp.TENANT_PERMISSIONS
+    assert permissions_for("platform") == frozenset({rp.ACCOUNT_PERMISSION})
+    for role, permissions in PLATFORM_ROLE_PERMISSIONS.items():
+        assert permissions <= rp.PLATFORM_PERMISSIONS, role
+        assert not permissions & rp.TENANT_PERMISSIONS, role
     for role in ("org_admin", "admin", "user"):
         assert not permissions_for(role) & rp.PLATFORM_PERMISSIONS, role
+    # The retired role name holds nothing.
+    assert permissions_for("super_admin") == frozenset()
+
+
+def test_platform_roles_match_the_database_constraint():
+    from app.core.permissions import PLATFORM_OWNER, PLATFORM_ROLE_PERMISSIONS
+    from app.models.platform import PLATFORM_ROLE_NAMES
+
+    assert set(PLATFORM_ROLE_NAMES) == set(PLATFORM_ROLE_PERMISSIONS)
+    # Only the platform owner manages platform roles; every platform permission is held by some role.
+    assert {r for r, p in PLATFORM_ROLE_PERMISSIONS.items() if "platform.roles.manage" in p} == {PLATFORM_OWNER}
+    assert set().union(*PLATFORM_ROLE_PERMISSIONS.values()) == rp.PLATFORM_PERMISSIONS
 
 
 def test_members_hold_only_member_permissions_and_unknown_roles_hold_nothing():

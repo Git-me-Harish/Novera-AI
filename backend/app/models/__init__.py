@@ -6,6 +6,7 @@ from app.models.response_cache import ResponseCacheEntry
 from app.models.conversation import Conversation, ConversationMessage
 from app.models.tenancy import AuditEvent, OrganizationInvitation
 from app.models.evaluation import EvalSet, EvalCase
+from app.models.platform import PlatformRoleAssignment
 
 __all__ = [
     'Organization',
@@ -23,4 +24,5 @@ __all__ = [
     'OrganizationInvitation',
     'EvalSet',
     'EvalCase',
+    'PlatformRoleAssignment',
 ]

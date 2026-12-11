@@ -9,7 +9,7 @@ import CommandPalette from './common/CommandPalette';
 import { useCommandPalette } from '../hooks/useCommandPalette';
 import { Avatar, IconButton, Menu, MonoLabel, cn, type MenuItem } from '../ui';
 
-interface NavEntry {
+export interface NavEntry {
   to: string;
   label: string;
   icon: ReactNode;
@@ -36,12 +36,26 @@ const ADMIN_NAV: NavEntry[] = [
 
 const COLLAPSE_KEY = 'novera:sidebar-collapsed';
 
+export interface SidebarProps {
+  collapsed: boolean;
+  /** Laptop and up: collapse to icons. */
+  onToggleCollapsed?: () => void;
+  /** Mobile drawer: close it. */
+  onClose?: () => void;
+}
+
 /**
  * App shell. Laptop and up: a white sidebar on a hairline rule (collapsible
  * to icons). Below that: a slim top bar and a slide-in navigation drawer.
+ * The organization workspace and the platform console share it.
  */
-export default function Layout({ children }: { children: ReactNode }) {
-  const palette = useCommandPalette();
+export function AppFrame({ sidebar, topBar, children, extra }: {
+  sidebar: (props: SidebarProps) => ReactNode;
+  topBar: (openMenu: () => void) => ReactNode;
+  children: ReactNode;
+  /** Rendered once beside the frame (dialogs such as the command palette). */
+  extra?: ReactNode;
+}) {
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => {
@@ -91,27 +105,48 @@ export default function Layout({ children }: { children: ReactNode }) {
           collapsed ? 'w-[76px]' : 'w-[288px]',
         )}
       >
-        <Sidebar collapsed={collapsed} onToggleCollapsed={toggleCollapsed} onSearch={palette.open} />
+        {sidebar({ collapsed, onToggleCollapsed: toggleCollapsed })}
       </aside>
 
       {drawerOpen && (
         <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Navigation">
           <div className="absolute inset-0 bg-ink/40 animate-fade-in" onClick={() => setDrawerOpen(false)} aria-hidden />
           <aside className="relative flex h-full w-[min(88vw,320px)] flex-col border-r border-border bg-canvas animate-drawer-in">
-            <Sidebar collapsed={false} onClose={() => setDrawerOpen(false)} onSearch={() => { setDrawerOpen(false); palette.open(); }} />
+            {sidebar({ collapsed: false, onClose: () => setDrawerOpen(false) })}
           </aside>
         </div>
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar onOpenMenu={() => setDrawerOpen(true)} onSearch={palette.open} />
+        {topBar(() => setDrawerOpen(true))}
         <main id="main" tabIndex={0} aria-label="Content" className="min-h-0 flex-1 overflow-y-auto focus:outline-none">
           {children}
         </main>
       </div>
 
-      <CommandPalette isOpen={palette.isOpen} onClose={palette.close} />
+      {extra}
     </div>
+  );
+}
+
+/** The organization workspace: chat, conversations and, for administrators, administration. */
+export default function Layout({ children }: { children: ReactNode }) {
+  const palette = useCommandPalette();
+  return (
+    <AppFrame
+      sidebar={({ collapsed, onToggleCollapsed, onClose }) => (
+        <Sidebar
+          collapsed={collapsed}
+          onToggleCollapsed={onToggleCollapsed}
+          onClose={onClose}
+          onSearch={onClose ? () => { onClose(); palette.open(); } : palette.open}
+        />
+      )}
+      topBar={(openMenu) => <TopBar onOpenMenu={openMenu} onSearch={palette.open} />}
+      extra={<CommandPalette isOpen={palette.isOpen} onClose={palette.close} />}
+    >
+      {children}
+    </AppFrame>
   );
 }
 
@@ -135,12 +170,32 @@ function TopBar({ onOpenMenu, onSearch }: { onOpenMenu: () => void; onSearch: ()
   );
 }
 
-function Sidebar({ collapsed, onToggleCollapsed, onClose, onSearch }: {
-  collapsed: boolean;
-  onToggleCollapsed?: () => void;
-  onClose?: () => void;
-  onSearch: () => void;
+/** The wordmark (linking home) and the collapse or close control. */
+export function SidebarHeader({ collapsed, onToggleCollapsed, onClose, home, caption }: SidebarProps & {
+  home: string;
+  /** A small label under the wordmark, e.g. which console this is. */
+  caption?: string;
 }) {
+  return (
+    <div className={cn('flex h-16 shrink-0 items-center', collapsed ? 'justify-center' : 'justify-between pl-5 pr-3')}>
+      {!collapsed && (
+        <Link to={home} className="flex min-w-0 flex-col hover:no-underline">
+          <Wordmark />
+          {caption && <MonoLabel as="span" className="mt-0.5">{caption}</MonoLabel>}
+        </Link>
+      )}
+      {onClose ? (
+        <IconButton label="Close navigation" onClick={onClose}><X className="h-5 w-5" /></IconButton>
+      ) : (
+        <IconButton label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={onToggleCollapsed}>
+          {collapsed ? <ChevronsRight className="h-5 w-5" /> : <ChevronsLeft className="h-5 w-5" />}
+        </IconButton>
+      )}
+    </div>
+  );
+}
+
+function Sidebar({ collapsed, onToggleCollapsed, onClose, onSearch }: SidebarProps & { onSearch: () => void }) {
   const { isAdmin } = useAuth();
   const navigate = useNavigate();
   const { recent, currentConversationId } = useConversation();
@@ -149,20 +204,7 @@ function Sidebar({ collapsed, onToggleCollapsed, onClose, onSearch }: {
 
   return (
     <>
-      <div className={cn('flex h-16 shrink-0 items-center', collapsed ? 'justify-center' : 'justify-between pl-5 pr-3')}>
-        {!collapsed && (
-          <Link to="/chat" className="flex min-w-0 items-center hover:no-underline">
-            <Wordmark />
-          </Link>
-        )}
-        {onClose ? (
-          <IconButton label="Close navigation" onClick={onClose}><X className="h-5 w-5" /></IconButton>
-        ) : (
-          <IconButton label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={onToggleCollapsed}>
-            {collapsed ? <ChevronsRight className="h-5 w-5" /> : <ChevronsLeft className="h-5 w-5" />}
-          </IconButton>
-        )}
-      </div>
+      <SidebarHeader collapsed={collapsed} onToggleCollapsed={onToggleCollapsed} onClose={onClose} home="/chat" />
 
       <div className={cn('flex shrink-0 flex-col gap-2', collapsed ? 'items-center px-3 pb-3' : 'px-4 pb-4')}>
         {collapsed ? (
@@ -226,7 +268,7 @@ function Sidebar({ collapsed, onToggleCollapsed, onClose, onSearch }: {
   );
 }
 
-function NavGroup({ label, collapsed, children }: { label: string; collapsed: boolean; children: ReactNode }) {
+export function NavGroup({ label, collapsed, children }: { label: string; collapsed: boolean; children: ReactNode }) {
   return (
     <div className="mt-5 first:mt-1">
       {collapsed ? <div className="mx-auto mb-2 h-px w-6 bg-border" aria-hidden /> : <MonoLabel className="mb-1.5 px-2">{label}</MonoLabel>}
@@ -235,7 +277,7 @@ function NavGroup({ label, collapsed, children }: { label: string; collapsed: bo
   );
 }
 
-function NavItem({ entry, collapsed }: { entry: NavEntry; collapsed: boolean }) {
+export function NavItem({ entry, collapsed }: { entry: NavEntry; collapsed: boolean }) {
   return (
     <li>
       <NavLink
@@ -282,7 +324,7 @@ const MODES: { id: ModePreference; label: string; icon: ReactNode }[] = [
   { id: 'system', label: 'Match system', icon: <Monitor className="h-4 w-4" /> },
 ];
 
-function AccountMenu({ collapsed }: { collapsed: boolean }) {
+export function AccountMenu({ collapsed, profilePath = '/profile' }: { collapsed: boolean; profilePath?: string }) {
   const { user, logout } = useAuth();
   const { darkAvailable, preference, setPreference } = useAppearance();
   const navigate = useNavigate();
@@ -290,7 +332,7 @@ function AccountMenu({ collapsed }: { collapsed: boolean }) {
   const name = user.full_name || user.username;
 
   const items: MenuItem[] = [
-    { label: 'Profile & security', icon: <User className="h-4 w-4" />, onSelect: () => navigate('/profile') },
+    { label: 'Profile & security', icon: <User className="h-4 w-4" />, onSelect: () => navigate(profilePath) },
     ...(darkAvailable
       ? MODES.map((m, i) => ({ label: m.label, icon: m.icon, checked: preference === m.id, onSelect: () => setPreference(m.id), separated: i === 0 }))
       : []),

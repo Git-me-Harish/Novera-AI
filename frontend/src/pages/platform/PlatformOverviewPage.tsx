@@ -1,0 +1,86 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ArrowRight } from 'lucide-react';
+import { errorMessage } from '../../services/api';
+import platformApi, { type PlatformOrganization, type PlatformTotals } from '../../services/platform';
+import { formatBytes } from '../../components/admin/QuotaMeter';
+import { Badge, Button, Card, Notice, PageHeader, SectionHeader, Skeleton, Stat } from '../../ui';
+
+/** The service at a glance: how many organizations, people and documents, and what needs attention. */
+export default function PlatformOverviewPage() {
+  const [totals, setTotals] = useState<PlatformTotals | null>(null);
+  const [suspended, setSuspended] = useState<PlatformOrganization[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    setError(null);
+    platformApi.overview().then(setTotals).catch((err) => setError(errorMessage(err, 'Could not load the overview')));
+    platformApi.listOrganizations({ status: 'suspended', limit: 5 })
+      .then((page) => setSuspended(page.items))
+      .catch(() => setSuspended([]));
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  return (
+    <div className="mx-auto w-full max-w-content px-4 py-8 sm:px-6 lg:px-10 lg:py-12">
+      <PageHeader
+        eyebrow="Platform"
+        title="Overview"
+        description="Every organization on this Novera service. Figures are counts only: the console never shows an organization’s documents, conversations or settings."
+        actions={<Link to="/platform/organizations" className="text-button text-ink underline">All organizations</Link>}
+      />
+
+      {error && (
+        <Notice className="mt-6" tone="error" action={<Button size="sm" variant="outline" onClick={load}>Try again</Button>}>{error}</Notice>
+      )}
+
+      <div className="mt-8 grid grid-cols-2 gap-4 lg:grid-cols-4">
+        {totals ? (
+          <>
+            <Card><Stat label="Organizations" value={totals.organizations.toLocaleString()} hint={`${totals.active_organizations} active · ${totals.suspended_organizations} suspended`} /></Card>
+            <Card><Stat label="Members" value={totals.members.toLocaleString()} /></Card>
+            <Card><Stat label="Documents" value={totals.documents.toLocaleString()} /></Card>
+            <Card><Stat label="Storage" value={formatBytes(totals.storage_bytes)} /></Card>
+          </>
+        ) : !error ? (
+          [0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-28" />)
+        ) : null}
+      </div>
+
+      {totals && totals.organizations_without_owner > 0 && (
+        <Notice
+          className="mt-6"
+          tone="warning"
+          title={`${totals.organizations_without_owner} organization${totals.organizations_without_owner === 1 ? ' has' : 's have'} no active owner`}
+        >
+          Without an owner nobody there can approve support access or manage administrators. Open the organization and appoint or invite one.
+        </Notice>
+      )}
+
+      <Card className="mt-6">
+        <SectionHeader title="Suspended" className="mb-4"
+          actions={<Link to="/platform/organizations?status=suspended" className="text-caption font-medium text-ink underline">See all</Link>} />
+        {suspended === null ? (
+          <div className="space-y-2">{[0, 1].map((i) => <Skeleton key={i} className="h-10" />)}</div>
+        ) : suspended.length === 0 ? (
+          <p className="text-caption text-ink-muted">No organization is suspended.</p>
+        ) : (
+          <ul className="divide-y divide-border">
+            {suspended.map((org) => (
+              <li key={org.id}>
+                <Link to={`/platform/organizations/${org.id}`} className="group flex items-center gap-3 py-3 text-ink hover:no-underline">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">{org.display_name}</span>
+                    <span className="block truncate text-caption text-ink-muted">{org.suspended_reason ?? 'No reason recorded'}</span>
+                  </span>
+                  <Badge tone="error">Suspended</Badge>
+                  <ArrowRight className="h-4 w-4 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    </div>
+  );
+}

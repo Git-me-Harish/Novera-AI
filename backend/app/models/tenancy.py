@@ -63,8 +63,11 @@ class AuditEvent(Base):
     """Append-only record of a security-relevant action.
 
     A database trigger rejects UPDATE; rows leave only through the retention
-    purge. ``organization_id`` is null for platform-level events (e.g. a super
-    admin creating an organization or a login for an unknown email).
+    purge. ``organization_id`` is null for platform events (something Novera
+    staff did, a staff sign-in, a login for an unknown email); those form the
+    platform audit log. A staff action that affects an organization is
+    recorded twice: once in the platform log and once in that organization's
+    own log, so the customer sees it too.
     """
 
     __tablename__ = "audit_events"
@@ -86,9 +89,14 @@ class AuditEvent(Base):
     user_agent = Column(String(255), nullable=True)
     request_id = Column(String(64), nullable=True)
     details = Column(JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb"))
+    # Platform events (``organization_id`` null) name the organization they
+    # concern here. No foreign key on purpose: the platform's record of what
+    # it did to an organization outlives the organization.
+    subject_organization_id = Column(UUID(as_uuid=True), nullable=True)
 
     __table_args__ = (
         Index("ix_audit_events_org_time", "organization_id", "created_at"),
+        Index("ix_audit_events_subject_org_time", "subject_organization_id", "created_at"),
         Index("ix_audit_events_action_time", "action", "created_at"),
         Index("ix_audit_events_actor", "actor_user_id"),
     )

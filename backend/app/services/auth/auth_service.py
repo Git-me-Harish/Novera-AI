@@ -177,7 +177,7 @@ class AuthService:
         if not user.is_active:
             return False, None, "Account is deactivated"
 
-        if user.organization is not None and not user.organization.is_active and not user.is_super_admin():
+        if user.organization is not None and not user.organization.is_active:
             return False, None, "Your organization is suspended. Contact your administrator."
         
         # Update last login
@@ -234,13 +234,15 @@ class AuthService:
         
         db.add(refresh_token)
         await db.commit()
-        
+
+        from app.services.auth.principals import account_view, resolve
+
         return {
             "access_token": access_token,
             "refresh_token": refresh_token_str,
             "token_type": "bearer",
             "expires_in": settings.access_token_expire_minutes * 60,
-            "user": user.to_dict()
+            "user": account_view(await resolve(db, user)),
         }
     
     async def refresh_access_token(
@@ -295,7 +297,7 @@ class AuthService:
             return False, None, "User not found or inactive"
 
         # Refresh must not outlive an organization suspension.
-        if user.organization_id and not user.is_super_admin():
+        if user.organization_id:
             from app.models.organization import Organization
 
             org_active = (await db.execute(

@@ -1,7 +1,7 @@
 """Organization administration: usage and limits, invitations, audit log.
 
-Org admins act on their own organization; super admins may pass
-``organization_id`` to act on any organization.
+Administrators act on their own organization only. An ``organization_id``
+sent by the client is accepted only when it names that same organization.
 """
 from __future__ import annotations
 
@@ -15,7 +15,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies.authorization import tenant_of
-from app.api.dependencies.auth import get_current_org_admin
+from app.api.dependencies.auth import get_current_admin_user
+from app.core.principal import Principal
 from app.db.session import get_db
 from app.models.organization import Organization
 from app.models.tenancy import OrganizationInvitation
@@ -28,7 +29,7 @@ from app.services.tenancy.roles import RoleChangeDenied
 router = APIRouter()
 
 
-async def _target_org(db: AsyncSession, user: User, organization_id: Optional[UUID]) -> Organization:
+async def _target_org(db: AsyncSession, user: Principal, organization_id: Optional[UUID]) -> Organization:
     """The caller's own organization. An ``organization_id`` sent by the client
     is accepted only when it names that same organization."""
     org_id = tenant_of(user)
@@ -46,7 +47,7 @@ async def _target_org(db: AsyncSession, user: User, organization_id: Optional[UU
 async def organization_usage(
     organization_id: Optional[UUID] = Query(None),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_org_admin),
+    user: Principal = Depends(get_current_admin_user),
 ):
     org = await _target_org(db, user, organization_id)
     current = await quotas.usage(db, org.id)
@@ -71,7 +72,7 @@ async def create_invitation(
     request: Request,
     organization_id: Optional[UUID] = Query(None),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_org_admin),
+    user: Principal = Depends(get_current_admin_user),
 ):
     org = await _target_org(db, user, organization_id)
     if not org.is_active:
@@ -109,7 +110,7 @@ async def list_invitations(
     status_filter: Optional[str] = Query(None, alias="status", pattern="^(pending|accepted|revoked|expired)$"),
     organization_id: Optional[UUID] = Query(None),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_org_admin),
+    user: Principal = Depends(get_current_admin_user),
 ):
     org = await _target_org(db, user, organization_id)
     rows = (await db.execute(
@@ -138,7 +139,7 @@ async def revoke_invitation(
     request: Request,
     organization_id: Optional[UUID] = Query(None),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_org_admin),
+    user: Principal = Depends(get_current_admin_user),
 ):
     org = await _target_org(db, user, organization_id)
     invitation = await _owned_invitation(db, org, invitation_id)
@@ -158,7 +159,7 @@ async def resend_invitation(
     request: Request,
     organization_id: Optional[UUID] = Query(None),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_org_admin),
+    user: Principal = Depends(get_current_admin_user),
 ):
     """Revoke the old link and issue a fresh one (new token, new expiry)."""
     org = await _target_org(db, user, organization_id)
@@ -186,7 +187,7 @@ async def organization_audit_log(
     organization_id: Optional[UUID] = Query(None),
     all_organizations: bool = Query(False, description="Refused: the platform audit view is in the platform console"),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_org_admin),
+    user: Principal = Depends(get_current_admin_user),
 ):
     if all_organizations:
         # Another organization's events name its people: never through a tenant route.

@@ -1,11 +1,11 @@
 """Who may grant which role.
 
 Rules, enforced in one place for create, update and invitations:
-  * ``super_admin`` (the platform role) is never granted inside an
-    organization; platform accounts are created with
-    ``scripts/create_platform_account.py`` and belong to no organization;
-  * ``org_admin`` (owner) is appointed only through the platform's
-    assign-admin route, never by people inside the organization;
+  * ``platform`` (Novera's staff) is never granted inside an organization;
+    platform accounts are created with ``scripts/create_platform_account.py``
+    and belong to no organization;
+  * ``org_admin`` (owner) is appointed only through the platform console
+    (appoint an owner, or invite one), never by people inside the organization;
   * org admins (``admin``/``org_admin``) manage ``user`` and ``admin`` roles,
     only inside their own organization, and cannot change their own role;
   * an organization must always keep at least one active admin.
@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import User
 
-ROLES = ("user", "admin", "org_admin", "super_admin")
+ROLES = ("user", "admin", "org_admin", "platform")
 ORG_ADMIN_ROLES = ("admin", "org_admin")
 
 
@@ -30,12 +30,12 @@ class RoleChangeDenied(PermissionError):
 def assert_can_grant(actor: User, new_role: str, target: Optional[User] = None) -> None:
     if new_role not in ROLES:
         raise RoleChangeDenied(f"Unknown role: {new_role}")
-    if new_role == "super_admin":
+    if new_role == "platform":
         raise RoleChangeDenied("The platform role cannot be granted inside an organization")
     if new_role == "org_admin":
         raise RoleChangeDenied("Owners are appointed through the platform console")
     if target is not None:
-        if target.role in ("super_admin", "org_admin"):
+        if target.role in ("platform", "org_admin"):
             raise RoleChangeDenied(f"A {target.role} cannot be changed from inside the organization")
         if target.organization_id != actor.organization_id:
             raise RoleChangeDenied("You can only manage users in your organization")

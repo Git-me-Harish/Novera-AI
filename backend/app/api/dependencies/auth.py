@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.models.organization import Organization
 from app.models.user import User
+from app.core.principal import Principal
 from app.core.security import decode_token, TokenType
 
 
@@ -89,9 +90,9 @@ async def get_current_user(
         )
 
     # A suspended organization locks out every member immediately, including
-    # holders of still-valid access tokens. Super admins stay reachable so
-    # they can reactivate it.
-    if user.organization_id and organization_active is False and not user.is_super_admin():
+    # holders of still-valid access tokens. Platform staff belong to no
+    # organization, so they can still reactivate it.
+    if user.organization_id and organization_active is False:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={"code": "organization_suspended",
@@ -124,44 +125,47 @@ async def get_verified_user(
     return current_user
 
 
-async def get_current_admin_user(
-    current_user: User = Depends(get_current_user),
-) -> User:
-    """Require an organization administrator (admin or org_admin).
+def get_principal(request: Request) -> Principal:
+    """Who the request acts as, resolved by the central access check.
 
-    The platform role is not an organization administrator: platform staff
-    hold no permission inside any organization.
+    That check runs before every route (a test enforces it), so a missing
+    principal means the route was reached without it: refuse.
     """
-    if not current_user.is_org_admin():
+    principal = getattr(request.state, "principal", None)
+    if principal is None:
+        raise _credentials_error()
+    return principal
+
+
+async def get_current_admin_user(
+    principal: Principal = Depends(get_principal),
+) -> Principal:
+    """Require an administrator of the organization the request acts in.
+
+    The central check has already confirmed the route's own permission; this
+    keeps administrator routes closed to members even if an entry is wrong.
+    Platform staff administer no organization.
+    """
+    if not principal.is_admin():
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Not enough permissions. Admin access required.",
         )
-    return current_user
+    return principal
 
 
-async def get_current_super_admin(
-    current_user: User = Depends(get_current_user),
-) -> User:
-    """Require super_admin role."""
-    if not current_user.is_super_admin():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Super admin access required",
-        )
-    return current_user
+def require_platform(permission: str):
+    """A dependency for platform routes: the caller's platform roles must hold ``permission``."""
 
+    def _require(principal: Principal = Depends(get_principal)) -> Principal:
+        if not principal.is_platform or not principal.can(permission):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="You do not have permission to do this")
+        return principal
 
-async def get_current_org_admin(
-    current_user: User = Depends(get_current_user),
-) -> User:
-    """Require an organization administrator (admin or org_admin)."""
-    if not current_user.is_org_admin():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Organization admin access required",
-        )
-    return current_user
+    _require.__name__ = f"require_platform[{permission}]"
+    _require.platform_permission = permission  # read by the route-policy test
+    return _require
 
 
 async def get_optional_user(
@@ -188,6 +192,6 @@ __all__ = [
     "get_verified_user",
     "get_current_admin_user",
     "get_optional_user",
-    "get_current_super_admin",
-    "get_current_org_admin",
+    "get_principal",
+    "require_platform",
 ]

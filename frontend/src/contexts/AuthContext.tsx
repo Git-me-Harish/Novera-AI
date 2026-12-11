@@ -10,7 +10,7 @@ import {
 } from 'react';
 import api, { AUTH_EXPIRED_EVENT, refreshAccessToken } from '../services/api';
 
-interface User {
+export interface User {
   id: string;
   email: string;
   username: string;
@@ -22,6 +22,11 @@ interface User {
   preferences: Record<string, unknown>;
   metadata: Record<string, unknown>;
   created_at?: string;
+  organization_id?: string | null;
+  /** What this account may do (app.core.permissions). The server checks every request anyway. */
+  permissions?: string[];
+  /** Novera staff only: platform_owner, platform_operator, platform_support, platform_auditor. */
+  platform_roles?: string[];
 }
 
 interface AuthContextType {
@@ -40,6 +45,10 @@ interface AuthContextType {
   updateProfile: (data: Partial<User>) => Promise<void>;
   isAuthenticated: boolean;
   isAdmin: boolean;
+  /** A Novera staff account: works in the platform console, never inside an organization. */
+  isPlatform: boolean;
+  /** Does the signed-in account hold this permission? */
+  can: (permission: string) => boolean;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -189,8 +198,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     logout,
     updateProfile,
     isAuthenticated: !!user,
-    // Organization administrators only: the platform role holds no access inside an organization.
+    // Organization administrators only: platform accounts hold no access inside an organization.
     isAdmin: user?.role === 'admin' || user?.role === 'org_admin',
+    isPlatform: user?.role === 'platform',
+    can: (permission: string) => Boolean(user?.permissions?.includes(permission)),
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

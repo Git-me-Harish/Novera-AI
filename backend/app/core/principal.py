@@ -1,0 +1,78 @@
+"""Who a request acts as.
+
+A request is made by an account (a ``User`` row), but what it may do and
+where depends on more than the account: which organization it acts in, the
+role it holds there, and, for Novera's staff, their platform roles. The
+central access check (``app.api.dependencies.authorization``) resolves all of
+that once per request into a ``Principal``, and handlers read the caller's
+organization from it, never from the client.
+
+Today a person acts in the one organization their account belongs to, with
+their account's role. Support sessions (6d) and memberships in several
+organizations (6e) change only how the principal is resolved, not the
+handlers that use it.
+
+A principal exposes the account's identity (``id``, ``email`` ...) under the
+same names as ``User`` so audit records and services take either. It is not
+an ORM object: changing the account goes through ``principal.account``.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Optional
+from uuid import UUID
+
+from app.api.route_policy import ACCOUNT_PERMISSION, MEMBER_PERMISSIONS
+from app.core.permissions import PLATFORM_ACCOUNT_ROLE
+from app.models.user import User
+
+# Holding any permission beyond these makes a principal an administrator of
+# the organization it acts in (it can see sources, documents and settings).
+_EVERYONE = MEMBER_PERMISSIONS | {ACCOUNT_PERMISSION}
+
+
+@dataclass(frozen=True, eq=False)
+class Principal:
+    account: User
+    # The organization this request acts in; None for platform staff.
+    organization_id: Optional[UUID]
+    # The role held in that organization (org_admin, admin, user), or the
+    # account role for platform staff.
+    role: Optional[str]
+    permissions: frozenset[str]
+    platform_roles: frozenset[str] = field(default_factory=frozenset)
+
+    # ── the account's identity ─────────────────────────────────────────────
+    @property
+    def id(self) -> UUID:
+        return self.account.id
+
+    @property
+    def email(self) -> str:
+        return self.account.email
+
+    @property
+    def username(self) -> str:
+        return self.account.username
+
+    @property
+    def full_name(self) -> Optional[str]:
+        return self.account.full_name
+
+    # ── what it may do ─────────────────────────────────────────────────────
+    def can(self, permission: str) -> bool:
+        return permission in self.permissions
+
+    @property
+    def is_platform(self) -> bool:
+        return self.account.role == PLATFORM_ACCOUNT_ROLE
+
+    def is_admin(self) -> bool:
+        """Administers the organization it acts in."""
+        return self.organization_id is not None and bool(self.permissions - _EVERYONE)
+
+    # Kept under the name ``User`` uses so existing services read either.
+    is_org_admin = is_admin
+
+
+__all__ = ["Principal"]

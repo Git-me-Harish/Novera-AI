@@ -6,10 +6,16 @@ before every route's own dependencies. It looks the matched route up in
 
 * the route has no entry (fail closed: a route nobody classified is refused);
 * the route needs a signed-in person and the token is missing or invalid;
-* the caller's role lacks the route's permission;
-* a tenant route is called by someone who belongs to no organization.
+* the caller lacks the route's permission;
+* a tenant route is called by someone who acts in no organization;
+* a platform route is called by anyone but Novera's staff.
 
-Once admitted, the request's database session is bound to the caller's
+The caller is resolved once into a ``Principal`` (``app.core.principal``):
+the organization the request acts in, the role held there and the
+permissions that follow, or, for staff, their platform roles. Handlers read
+it with ``get_principal``.
+
+Once admitted, the request's database session is bound to that
 organization, so row-level security (``app.db.row_security``) shows it only
 that organization's rows. Handlers still scope every query to the caller's
 organization as well; this check decides whether they run at all. Neither
@@ -28,10 +34,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import route_policy as rp
 from app.api.dependencies.auth import _credentials_error, get_current_user, security_optional
-from app.core.permissions import permissions_for
+from app.core.principal import Principal
 from app.db.row_security import bind_organization
 from app.db.session import get_db
 from app.models.user import User
+from app.services.auth import principals
 
 NEEDS_ORGANIZATION = {rp.Access.TENANT, rp.Access.DEVELOPMENT}
 
@@ -52,22 +59,27 @@ def _policy(request: Request) -> rp.RoutePolicy | None:
     return policy
 
 
-def check_route_policy(request: Request, user: User) -> None:
-    """Refuse unless ``user`` may call the matched route. The decision itself, given who is calling."""
+def check_route_policy(request: Request, principal: Principal) -> None:
+    """Refuse unless ``principal`` may call the matched route. The decision itself, given who is calling."""
     policy = _policy(request)
     if policy is None or policy.access is rp.Access.PUBLIC:
         return
-    if policy.permission not in permissions_for(user.role):
+    if not principal.can(policy.permission):
         raise _forbidden("You do not have permission to do this")
-    if policy.access in NEEDS_ORGANIZATION and user.organization_id is None:
+    if policy.access in NEEDS_ORGANIZATION and principal.organization_id is None:
         raise _forbidden("This account does not belong to an organization")
+    if policy.access is rp.Access.PLATFORM and not principal.is_platform:
+        raise _forbidden("You do not have permission to do this")
 
 
-async def admit(request: Request, user: User, db: AsyncSession) -> None:
+async def admit(request: Request, user: User, db: AsyncSession) -> Principal:
     """Refuse or admit ``user``; once admitted, the session sees only their organization's rows."""
-    check_route_policy(request, user)
-    if user.organization_id is not None:
-        await bind_organization(db, user.organization_id)
+    principal = await principals.resolve(db, user)
+    check_route_policy(request, principal)
+    request.state.principal = principal
+    if principal.organization_id is not None:
+        await bind_organization(db, principal.organization_id)
+    return principal
 
 
 async def enforce_route_policy(
@@ -84,11 +96,11 @@ async def enforce_route_policy(
     await admit(request, user, db)
 
 
-def tenant_of(user: User) -> UUID:
-    """The caller's organization. Every tenant query is scoped to this, never to a client-supplied id."""
-    if user.organization_id is None:
+def tenant_of(principal: Principal) -> UUID:
+    """The organization the request acts in. Every tenant query is scoped to this, never to a client-supplied id."""
+    if principal.organization_id is None:
         raise _forbidden("This account does not belong to an organization")
-    return user.organization_id
+    return principal.organization_id
 
 
 __all__ = ["admit", "check_route_policy", "enforce_route_policy", "tenant_of"]

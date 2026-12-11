@@ -17,6 +17,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies.auth import get_current_admin_user
+from app.core.principal import Principal
 from app.db.session import get_db
 from app.models.evaluation import ANSWER_TYPES, CATEGORIES, EvalCase, EvalSet
 from app.models.user import User
@@ -28,7 +29,7 @@ from app.services.tenancy.audit import Action
 router = APIRouter(prefix="/evaluation")
 
 
-def _org(user: User) -> UUID:
+def _org(user: Principal) -> UUID:
     if not user.organization_id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Your account is not part of an organization")
     return user.organization_id
@@ -106,7 +107,7 @@ def _case_view(case: EvalCase, *, full: bool = False) -> dict[str, Any]:
     return view
 
 
-async def _case(db: AsyncSession, case_id: UUID, user: User, *, lock: bool = False) -> tuple[EvalCase, EvalSet]:
+async def _case(db: AsyncSession, case_id: UUID, user: Principal, *, lock: bool = False) -> tuple[EvalCase, EvalSet]:
     query = select(EvalCase).where(EvalCase.id == case_id, EvalCase.organization_id == _org(user))
     if lock:
         query = query.with_for_update()
@@ -120,7 +121,7 @@ async def _case(db: AsyncSession, case_id: UUID, user: User, *, lock: bool = Fal
 # ── sets ────────────────────────────────────────────────────────────────────
 
 @router.get("/sets")
-async def list_sets(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_admin_user)):
+async def list_sets(db: AsyncSession = Depends(get_db), user: Principal = Depends(get_current_admin_user)):
     sets = (await db.execute(
         select(EvalSet).where(EvalSet.organization_id == _org(user)).order_by(EvalSet.version.desc())
     )).scalars().all()
@@ -129,7 +130,7 @@ async def list_sets(db: AsyncSession = Depends(get_db), user: User = Depends(get
 
 @router.post("/sets", status_code=status.HTTP_201_CREATED)
 async def create_set(body: SetCreate, db: AsyncSession = Depends(get_db),
-                     user: User = Depends(get_current_admin_user)):
+                     user: Principal = Depends(get_current_admin_user)):
     org = _org(user)
     try:
         eval_set = await service.create_set(db, organization_id=org, user_id=user.id, name=body.name,
@@ -143,7 +144,7 @@ async def create_set(body: SetCreate, db: AsyncSession = Depends(get_db),
 
 
 @router.get("/sets/{set_id}")
-async def get_set(set_id: UUID, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_admin_user)):
+async def get_set(set_id: UUID, db: AsyncSession = Depends(get_db), user: Principal = Depends(get_current_admin_user)):
     try:
         eval_set = await service.get_set(db, set_id, _org(user))
     except EvalError as exc:
@@ -152,7 +153,7 @@ async def get_set(set_id: UUID, db: AsyncSession = Depends(get_db), user: User =
 
 
 @router.delete("/sets/{set_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_set(set_id: UUID, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_admin_user)):
+async def delete_set(set_id: UUID, db: AsyncSession = Depends(get_db), user: Principal = Depends(get_current_admin_user)):
     try:
         eval_set = await service.get_set(db, set_id, _org(user), lock=True)
         service.require_draft(eval_set)
@@ -166,7 +167,7 @@ async def delete_set(set_id: UUID, db: AsyncSession = Depends(get_db), user: Use
 
 
 @router.post("/sets/{set_id}/generate", status_code=status.HTTP_202_ACCEPTED)
-async def generate(set_id: UUID, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_admin_user)):
+async def generate(set_id: UUID, db: AsyncSession = Depends(get_db), user: Principal = Depends(get_current_admin_user)):
     try:
         eval_set = await service.get_set(db, set_id, _org(user))
         return await service.start_generation(db, eval_set)
@@ -175,7 +176,7 @@ async def generate(set_id: UUID, db: AsyncSession = Depends(get_db), user: User 
 
 
 @router.post("/sets/{set_id}/generate/cancel")
-async def cancel(set_id: UUID, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_admin_user)):
+async def cancel(set_id: UUID, db: AsyncSession = Depends(get_db), user: Principal = Depends(get_current_admin_user)):
     try:
         eval_set = await service.get_set(db, set_id, _org(user))
     except EvalError as exc:
@@ -184,7 +185,7 @@ async def cancel(set_id: UUID, db: AsyncSession = Depends(get_db), user: User = 
 
 
 @router.post("/sets/{set_id}/freeze")
-async def freeze(set_id: UUID, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_admin_user)):
+async def freeze(set_id: UUID, db: AsyncSession = Depends(get_db), user: Principal = Depends(get_current_admin_user)):
     try:
         eval_set = await service.get_set(db, set_id, _org(user), lock=True)
         totals = (await service.summary(db, eval_set))["totals"]
@@ -198,7 +199,7 @@ async def freeze(set_id: UUID, db: AsyncSession = Depends(get_db), user: User = 
 
 
 @router.get("/sets/{set_id}/export")
-async def export(set_id: UUID, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_admin_user)):
+async def export(set_id: UUID, db: AsyncSession = Depends(get_db), user: Principal = Depends(get_current_admin_user)):
     try:
         eval_set = await service.get_set(db, set_id, _org(user))
     except EvalError as exc:
@@ -229,7 +230,7 @@ async def list_cases(
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_admin_user),
+    user: Principal = Depends(get_current_admin_user),
 ):
     try:
         eval_set = await service.get_set(db, set_id, _org(user))
@@ -253,7 +254,7 @@ async def list_cases(
 
 @router.post("/sets/{set_id}/cases", status_code=status.HTTP_201_CREATED)
 async def add_case(set_id: UUID, body: CaseCreate, db: AsyncSession = Depends(get_db),
-                   user: User = Depends(get_current_admin_user)):
+                   user: Principal = Depends(get_current_admin_user)):
     if body.category not in CATEGORIES:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown category")
     try:
@@ -278,14 +279,14 @@ async def add_case(set_id: UUID, body: CaseCreate, db: AsyncSession = Depends(ge
 
 
 @router.get("/cases/{case_id}")
-async def get_case(case_id: UUID, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_admin_user)):
+async def get_case(case_id: UUID, db: AsyncSession = Depends(get_db), user: Principal = Depends(get_current_admin_user)):
     case, _ = await _case(db, case_id, user)
     return _case_view(case, full=True) | {"passages": await service.case_passages(db, case)}
 
 
 @router.patch("/cases/{case_id}")
 async def update_case(case_id: UUID, body: CaseUpdate, db: AsyncSession = Depends(get_db),
-                      user: User = Depends(get_current_admin_user)):
+                      user: Principal = Depends(get_current_admin_user)):
     case, eval_set = await _case(db, case_id, user, lock=True)
     try:
         service.require_draft(eval_set)

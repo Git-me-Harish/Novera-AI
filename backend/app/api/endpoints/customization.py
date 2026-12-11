@@ -19,6 +19,7 @@ from app.db.session import get_db
 from app.models.user import User
 from app.models.customization import OrganizationCustomization
 from app.api.dependencies.auth import get_current_admin_user, get_optional_user
+from app.core.principal import Principal
 from app.models.organization import Organization
 from sqlalchemy import and_
 from app.core.config import settings
@@ -506,12 +507,10 @@ THEME_PRESETS = [
 @router.get("/admin/customization", response_model=dict)
 async def get_admin_customization(
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user)
+    admin: Principal = Depends(get_current_admin_user)
 ):
     """
     Get customization settings for the admin's organization.
-    Super admins get their own organization's customization.
-    Org admins get their organization's customization.
     """
     if not admin.organization_id:
         raise HTTPException(
@@ -528,7 +527,7 @@ async def update_customization(
     request: CustomizationUpdate,
     http_request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user)
+    admin: Principal = Depends(get_current_admin_user)
 ):
     """
     Update customization settings for the admin's organization.
@@ -578,7 +577,7 @@ async def upload_logo(
     file: UploadFile = File(...),
     logo_type: str = "light",
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user)
+    admin: Principal = Depends(get_current_admin_user)
 ):
     """
     Upload organization logo for the admin's organization.
@@ -635,7 +634,7 @@ async def delete_logo(
     http_request: Request,
     logo_type: str = "light",
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user)
+    admin: Principal = Depends(get_current_admin_user)
 ):
     """
     Delete organization logo for the admin's organization.
@@ -692,7 +691,7 @@ async def delete_logo(
 @router.post("/admin/customization/reset")
 async def reset_customization(
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user)
+    admin: Principal = Depends(get_current_admin_user)
 ):
     """
     Reset customization to default values for the admin's organization.
@@ -820,7 +819,7 @@ async def reset_customization(
 
 @router.get("/admin/customization/presets", response_model=List[dict])
 async def get_theme_presets(
-    admin: User = Depends(get_current_admin_user)
+    admin: Principal = Depends(get_current_admin_user)
 ):
     """Get available theme presets."""
     return THEME_PRESETS
@@ -830,7 +829,7 @@ async def get_theme_presets(
 async def apply_theme_preset(
     preset_name: str,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user)
+    admin: Principal = Depends(get_current_admin_user)
 ):
     """
     Apply a theme preset to the admin's organization.
@@ -906,7 +905,7 @@ async def apply_theme_preset(
 @router.get("/admin/customization/export")
 async def export_customization(
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user)
+    admin: Principal = Depends(get_current_admin_user)
 ):
     """
     Export customization as JSON for the admin's organization.

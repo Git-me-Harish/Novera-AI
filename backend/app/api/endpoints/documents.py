@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies.authorization import tenant_of
 from app.api.dependencies.auth import get_current_admin_user
+from app.core.principal import Principal
 from app.db.session import get_db
 from app.models.document import Chunk, Document
 from app.models.user import User
@@ -109,7 +110,7 @@ async def upload_document(
     doc_type: str = Query(...),
     department: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: Principal = Depends(get_current_admin_user),
 ):
     """Upload a document for processing. Admin only."""
     if not current_user.organization_id:
@@ -229,7 +230,7 @@ async def upload_multiple_documents(
     doc_type: str = Query(...),
     department: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: Principal = Depends(get_current_admin_user),
 ):
     """Upload up to 20 documents in a single request. Admin only."""
     # Snapshot identity once: a rollback after one failed file expires the ORM
@@ -392,11 +393,10 @@ async def list_documents(
     status_filter: Optional[str] = Query(None, alias="status"),
     department: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: Principal = Depends(get_current_admin_user),
 ):
     """
     List documents scoped to the current user's organization.
-    Super admins see all documents.
     """
     query = select(Document)
 
@@ -442,7 +442,7 @@ async def list_documents(
 async def get_document_status(
     document_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: Principal = Depends(get_current_admin_user),
 ):
     """Get processing status of a document — org-scoped."""
     query = select(Document).where(Document.id == document_id)
@@ -470,7 +470,7 @@ async def delete_document(
     document_id: UUID,
     http_request: Request,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: Principal = Depends(get_current_admin_user),
 ):
     """Delete a document and all its chunks. Admin only, org-scoped."""
     query = select(Document).where(Document.id == document_id)
@@ -501,7 +501,7 @@ async def delete_document(
 async def reprocess_document(
     document_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: Principal = Depends(get_current_admin_user),
 ):
     """Reprocess a document. Admin only, org-scoped."""
     query = select(Document).where(Document.id == document_id)
