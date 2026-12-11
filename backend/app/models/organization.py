@@ -23,7 +23,7 @@ class Organization(Base):
     
     is_active = Column(Boolean, default=True, nullable=False)
     # Lifecycle: a suspended organization keeps its data but nobody in it can
-    # sign in or use the API until a super admin reactivates it.
+    # sign in or use the API until Novera's staff reactivate it.
     suspended_at = Column(DateTime(timezone=True), nullable=True)
     suspended_reason = Column(String(500), nullable=True)
     

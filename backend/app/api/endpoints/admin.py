@@ -13,6 +13,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies.auth import get_current_admin_user
+from app.core.principal import Principal
 from app.api.dependencies.authorization import tenant_of
 from app.core.security import get_password_hash, validate_email, validate_password_strength
 from app.db.session import get_db
@@ -40,11 +41,11 @@ class CreateUserRequest(BaseModel):
 
 class UpdateUserRequest(BaseModel):
     full_name: Optional[str] = None
-    # FIX: broadened to include org_admin and super_admin — role escalation
-    # is blocked at the endpoint level, not via Pydantic pattern alone
+    # Every role name is accepted here so a refused grant gets a clear
+    # reason; who may grant what is decided by assert_can_grant.
     role: Optional[str] = Field(
         None,
-        pattern="^(user|admin|org_admin|super_admin)$",
+        pattern="^(user|admin|org_admin|platform)$",
     )
     is_active: Optional[bool] = None
     is_verified: Optional[bool] = None
@@ -89,7 +90,7 @@ async def list_users(
     is_active: Optional[bool] = Query(None),
     search: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user),
+    admin: Principal = Depends(get_current_admin_user),
 ):
     """List the people in the administrator's organization."""
     query = select(User).where(User.organization_id == tenant_of(admin))
@@ -142,7 +143,7 @@ async def list_users(
 @router.get("/admin/users/stats", response_model=UserStatsResponse)
 async def get_user_stats(
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user),
+    admin: Principal = Depends(get_current_admin_user),
 ):
     """User statistics for the administrator's organization."""
     base = select(func.count()).select_from(User)
@@ -153,7 +154,7 @@ async def get_user_stats(
 
     total = (await db.execute(_org_filter(base))).scalar()
     active = (await db.execute(_org_filter(base.where(User.is_active == True)))).scalar()
-    admins = (await db.execute(_org_filter(base.where(User.role.in_(["org_admin", "super_admin", "admin"]))))).scalar()
+    admins = (await db.execute(_org_filter(base.where(User.role.in_(["org_admin", "admin"]))))).scalar()
     verified = (await db.execute(_org_filter(base.where(User.is_verified == True)))).scalar()
 
     return UserStatsResponse(
@@ -165,7 +166,7 @@ async def get_user_stats(
     )
 
 
-async def _managed_user(db: AsyncSession, admin: User, user_id: UUID) -> User:
+async def _managed_user(db: AsyncSession, admin: Principal, user_id: UUID) -> User:
     """Load a user the admin may manage.
 
     Only people in the administrator's own organization. Anyone else,
@@ -175,12 +176,12 @@ async def _managed_user(db: AsyncSession, admin: User, user_id: UUID) -> User:
     user = (await db.execute(select(User).where(
         User.id == user_id, User.organization_id == tenant_of(admin)
     ))).scalar_one_or_none()
-    if user is None or user.role == "super_admin":
+    if user is None or user.is_platform():
         raise HTTPException(status_code=404, detail="User not found")
     return user
 
 
-def _refuse_if_owner(admin: User, user: User) -> None:
+def _refuse_if_owner(admin: Principal, user: User) -> None:
     """Administrators may not change, deactivate or delete the owner: that is
     done through the platform console (the owner may still edit themselves)."""
     if user.role == "org_admin" and user.id != admin.id:
@@ -196,7 +197,7 @@ async def create_user(
     request: CreateUserRequest,
     http_request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user),
+    admin: Principal = Depends(get_current_admin_user),
 ):
     if not validate_email(request.email):
         raise HTTPException(status_code=400, detail="Invalid email format")
@@ -252,7 +253,7 @@ async def create_user(
 async def get_user_details(
     user_id: UUID,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user),
+    admin: Principal = Depends(get_current_admin_user),
 ):
     user = await _managed_user(db, admin, user_id)
 
@@ -292,13 +293,12 @@ async def update_user(
     request: UpdateUserRequest,
     http_request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user),
+    admin: Principal = Depends(get_current_admin_user),
 ):
     user = await _managed_user(db, admin, user_id)
     _refuse_if_owner(admin, user)
     try:
         if request.role is not None and request.role != user.role:
-            # Previously super_admin could be granted by any org admin.
             assert_can_grant(admin, request.role, target=user)
             await assert_keeps_an_admin(db, user, new_role=request.role)
         if request.is_active is False and user.is_active:
@@ -356,7 +356,7 @@ async def delete_user(
     user_id: UUID,
     http_request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user),
+    admin: Principal = Depends(get_current_admin_user),
 ):
     user = await _managed_user(db, admin, user_id)
     if user_id == admin.id:
@@ -393,7 +393,7 @@ async def reset_user_password(
     new_password: Optional[str] = Query(None, min_length=8, deprecated=True,
                                         description="Deprecated: send it in the JSON body"),
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user),
+    admin: Principal = Depends(get_current_admin_user),
 ):
     """Set a user's password. Scoped like every other user action.
 
@@ -430,7 +430,7 @@ async def reset_user_password(
 @router.get("/admin/stats/system", response_model=SystemStatsResponse)
 async def get_system_stats(
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user),
+    admin: Principal = Depends(get_current_admin_user),
 ):
     """Statistics for the administrator's organization."""
     organization_id = tenant_of(admin)
@@ -469,7 +469,7 @@ async def list_all_documents(
     status: Optional[str] = Query(None),
     user_id: Optional[UUID] = Query(None),
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user),
+    admin: Principal = Depends(get_current_admin_user),
 ):
     query = select(Document).where(Document.organization_id == tenant_of(admin))
     if doc_type:
@@ -511,7 +511,7 @@ async def list_all_documents(
 @router.get("/admin/analytics/context")
 async def get_context_analytics(
     days: int = Query(7, ge=1, le=90),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: Principal = Depends(get_current_admin_user),
 ):
     """
     Context usage analytics.
@@ -543,7 +543,7 @@ async def get_context_analytics(
 
 @router.get("/admin/analytics/retrieval")
 async def get_retrieval_analytics(
-    current_user: User = Depends(get_current_admin_user),
+    current_user: Principal = Depends(get_current_admin_user),
 ):
     """Retrieval performance analytics.
 
@@ -557,7 +557,7 @@ async def get_retrieval_analytics(
     )
 
 
-def _admin_scope(user: User) -> UUID:
+def _admin_scope(user: Principal) -> UUID:
     if not user.organization_id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Admin is not assigned to an organization")
     return user.organization_id
@@ -572,7 +572,7 @@ _ABSTAINED = ("insufficient_context", "ungrounded", "output_guardrail_rejected",
 async def get_conversation_quality_metrics(
     days: int = Query(30, ge=1, le=365),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: Principal = Depends(get_current_admin_user),
 ):
     """Answer quality across the admin's organization.
 
@@ -661,7 +661,7 @@ async def get_conversation_quality_metrics(
 async def get_conversation_analytics(
     days: int = Query(7, ge=1, le=90),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: Principal = Depends(get_current_admin_user),
 ):
     """Organization-wide usage over the last ``days`` (aggregates only)."""
     from datetime import timedelta

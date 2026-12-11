@@ -24,7 +24,7 @@ class Access(str, Enum):
     PUBLIC = "public"            # no sign-in
     ACCOUNT = "account"          # any signed-in person, about their own account only
     TENANT = "tenant"            # inside the caller's organization, needs `permission`
-    PLATFORM = "platform"        # platform staff; checked inside the handler today
+    PLATFORM = "platform"        # Novera's staff, through their platform roles
     DEVELOPMENT = "development"  # refused unless ENVIRONMENT=development
 
 
@@ -229,20 +229,29 @@ ROUTE_POLICIES: dict[str, RoutePolicy] = {
     f"GET {V1}/evaluation/cases/{{case_id}}": _tenant("evaluation.manage"),
     f"PATCH {V1}/evaluation/cases/{{case_id}}": _tenant("evaluation.manage"),
 
-    # ── platform console ────────────────────────────────────────────────────
-    f"POST {V1}/super-admin/organizations": _platform("platform.tenants.manage"),
-    f"GET {V1}/super-admin/organizations": _platform("platform.tenants.read"),
-    f"GET {V1}/super-admin/organizations/{{organization_id}}": _platform("platform.tenants.read"),
-    f"PUT {V1}/super-admin/organizations/{{organization_id}}": _platform("platform.tenants.manage"),
-    f"POST {V1}/super-admin/organizations/{{organization_id}}/suspend": _platform("platform.tenants.manage"),
-    f"POST {V1}/super-admin/organizations/{{organization_id}}/reactivate": _platform("platform.tenants.manage"),
-    f"GET {V1}/super-admin/organizations/{{organization_id}}/limits": _platform("platform.tenants.read"),
-    f"PUT {V1}/super-admin/organizations/{{organization_id}}/limits": _platform("platform.tenants.manage"),
-    f"DELETE {V1}/super-admin/organizations/{{organization_id}}": _platform("platform.tenants.manage"),
-    f"GET {V1}/super-admin/organizations/{{organization_id}}/users": _platform("platform.tenants.read"),
-    f"POST {V1}/super-admin/organizations/{{organization_id}}/assign-admin": _platform("platform.tenants.manage"),
-    f"POST {V1}/super-admin/organizations/{{organization_id}}/revoke-admin": _platform("platform.tenants.manage"),
-    f"GET {V1}/super-admin/statistics": _platform("platform.tenants.read"),
+    # ── platform console (Novera's staff) ───────────────────────────────────
+    f"GET {V1}/platform/overview": _platform("platform.tenants.read"),
+    f"GET {V1}/platform/organizations": _platform("platform.tenants.read"),
+    f"POST {V1}/platform/organizations": _platform("platform.tenants.manage"),
+    f"GET {V1}/platform/organizations/{{organization_id}}": _platform("platform.tenants.read"),
+    f"PATCH {V1}/platform/organizations/{{organization_id}}": _platform("platform.tenants.manage"),
+    f"DELETE {V1}/platform/organizations/{{organization_id}}": _platform("platform.tenants.manage"),
+    f"POST {V1}/platform/organizations/{{organization_id}}/suspend": _platform("platform.tenants.manage"),
+    f"POST {V1}/platform/organizations/{{organization_id}}/reactivate": _platform("platform.tenants.manage"),
+    f"GET {V1}/platform/organizations/{{organization_id}}/rate-limits": _platform("platform.tenants.read"),
+    f"PUT {V1}/platform/organizations/{{organization_id}}/rate-limits": _platform("platform.tenants.manage"),
+    f"GET {V1}/platform/organizations/{{organization_id}}/members": _platform("platform.tenants.read"),
+    f"POST {V1}/platform/organizations/{{organization_id}}/owners": _platform("platform.tenants.manage"),
+    f"DELETE {V1}/platform/organizations/{{organization_id}}/owners/{{user_id}}": _platform("platform.tenants.manage"),
+    f"GET {V1}/platform/organizations/{{organization_id}}/owner-invitations": _platform("platform.tenants.read"),
+    f"POST {V1}/platform/organizations/{{organization_id}}/owner-invitations": _platform("platform.tenants.manage"),
+    f"DELETE {V1}/platform/organizations/{{organization_id}}/owner-invitations/{{invitation_id}}":
+        _platform("platform.tenants.manage"),
+    f"GET {V1}/platform/audit-log": _platform("platform.audit.read"),
+    f"GET {V1}/platform/staff": _platform("platform.roles.manage"),
+    f"PUT {V1}/platform/staff/{{user_id}}/roles": _platform("platform.roles.manage"),
+    f"POST {V1}/platform/staff/{{user_id}}/deactivate": _platform("platform.roles.manage"),
+    f"POST {V1}/platform/staff/{{user_id}}/reactivate": _platform("platform.roles.manage"),
 
     # ── the web app (served from the same origin) ───────────────────────────
     "GET /": _public(),

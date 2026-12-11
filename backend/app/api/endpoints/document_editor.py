@@ -17,6 +17,7 @@ from app.db.session import get_db
 from app.models.user import User
 from app.api.dependencies.authorization import tenant_of
 from app.api.dependencies.auth import get_current_admin_user
+from app.core.principal import Principal
 from app.services.document_editing.chunk_editor import chunk_editor_service
 from app.services.document_editing.document_viewer import document_viewer_service
 from app.services.generation.title_generator import title_generator
@@ -28,7 +29,7 @@ from app.models.document import Chunk as ChunkModel, Document
 router = APIRouter()
 
 
-async def _assert_chunk_access(chunk_id: UUID, db: AsyncSession, user: User) -> None:
+async def _assert_chunk_access(chunk_id: UUID, db: AsyncSession, user: Principal) -> None:
     """Fail closed before any chunk read or mutation."""
     if not user.organization_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User is not assigned to an organization")
@@ -154,7 +155,7 @@ class DocumentEditStatsResponse(BaseModel):
 async def get_document_info(
     document_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user)
+    current_user: Principal = Depends(get_current_admin_user)
 ):
     """
     Get document information including preview capabilities.
@@ -183,7 +184,7 @@ async def update_document_metadata(
     payload: DocumentMetadataUpdate,
     http_request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user),
+    admin: Principal = Depends(get_current_admin_user),
 ):
     """Rename a document or change its type/department. ADMIN ONLY.
 
@@ -238,7 +239,7 @@ async def update_document_metadata(
 async def get_document_chunks(
     document_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user)
+    current_user: Principal = Depends(get_current_admin_user)
 ):
     """
     Get all chunks for a document.
@@ -266,7 +267,7 @@ async def get_text_preview(
     document_id: UUID,
     max_chars: int = 5000,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user)
+    current_user: Principal = Depends(get_current_admin_user)
 ):
     """
     Get text preview for text-based documents.
@@ -295,7 +296,7 @@ async def get_text_preview(
 async def download_document(
     document_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user)
+    current_user: Principal = Depends(get_current_admin_user)
 ):
     """
     Download the original document file.
@@ -334,7 +335,7 @@ async def edit_chunk(
     request: ChunkEditRequest,
     http_request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user)
+    admin: Principal = Depends(get_current_admin_user)
 ):
     """
     Edit a chunk's content.
@@ -366,7 +367,7 @@ async def edit_chunk(
 async def batch_edit_chunks(
     request: BatchChunkEditRequest,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user)
+    admin: Principal = Depends(get_current_admin_user)
 ):
     """
     Edit multiple chunks in batch.
@@ -391,7 +392,7 @@ async def revert_chunk(
     chunk_id: UUID,
     http_request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user)
+    admin: Principal = Depends(get_current_admin_user)
 ):
     """
     Revert chunk to its original content.
@@ -417,7 +418,7 @@ async def delete_chunk(
     chunk_id: UUID,
     http_request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user)
+    admin: Principal = Depends(get_current_admin_user)
 ):
     """
     Delete a chunk.
@@ -443,7 +444,7 @@ async def get_chunk_history(
     chunk_id: UUID,
     limit: int = 10,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user)
+    current_user: Principal = Depends(get_current_admin_user)
 ):
     """
     Get edit history for a chunk.
@@ -464,7 +465,7 @@ async def get_chunk_history(
 async def get_document_edit_stats(
     document_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user)
+    current_user: Principal = Depends(get_current_admin_user)
 ):
     """
     Get editing statistics for a document.
@@ -480,7 +481,7 @@ async def get_document_edit_stats(
 async def generate_chunk_title(
     chunk_id: UUID,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user)
+    admin: Principal = Depends(get_current_admin_user)
 ):
     """
     Generate/regenerate AI title for a specific chunk.
@@ -539,7 +540,7 @@ async def generate_chunk_title(
 async def generate_all_titles(
     document_id: UUID,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user)
+    admin: Principal = Depends(get_current_admin_user)
 ):
     """
     Generate titles for all chunks in a document.
@@ -610,7 +611,7 @@ async def update_chunk_title(
     chunk_id: UUID,
     title: str,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(get_current_admin_user)
+    admin: Principal = Depends(get_current_admin_user)
 ):
     """
     Manually update chunk title.

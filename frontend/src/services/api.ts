@@ -126,6 +126,8 @@ export interface AuditEvent {
   id: string;
   created_at: string;
   organization_id: string | null;
+  /** Platform events only: the organization the event concerns. */
+  subject_organization_id?: string | null;
   actor_user_id: string | null;
   actor_email: string | null;
   actor_role: string | null;

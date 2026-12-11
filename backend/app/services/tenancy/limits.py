@@ -1,6 +1,6 @@
 """Per-organization request limits.
 
-Defaults come from settings; a super admin can override any of them for one
+Defaults come from settings; Novera's staff can override any of them for one
 organization (stored in organizations.settings["limits"]). The rate limiter
 reads them through a short in-process cache so it does not hit the database
 on every request.

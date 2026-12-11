@@ -16,14 +16,18 @@ from app.api.dependencies.auth import (
     get_current_admin_user,
     get_current_user,
     get_current_active_user,
+    get_principal,
     get_verified_user,
 )
+from app.core.principal import Principal
 from app.core.config import settings
 from app.db.session import get_db
 from app.core.net import client_ip
 from app.models.organization import Organization
 from app.models.user import User
+from app.services.auth import principals
 from app.services.auth.auth_service import auth_service
+from app.services.auth.principals import account_view
 from app.services.tenancy import audit
 from app.services.tenancy.audit import Action
 
@@ -110,6 +114,11 @@ class UserResponse(BaseModel):
     last_login: Optional[str]
     preferences: Optional[dict] = {}
     metadata: Optional[dict] = {}
+    organization_id: Optional[str] = None
+    # What this account may do (app.core.permissions), so the app offers
+    # only what the server allows. The server checks every request anyway.
+    permissions: list[str] = []
+    platform_roles: list[str] = []
 
 
 # Endpoints:
@@ -330,10 +339,10 @@ async def logout(
 
 @router.get("/auth/me", response_model=UserResponse)
 async def get_current_user_info(
-    current_user: User = Depends(get_current_active_user),
+    principal: Principal = Depends(get_principal),
 ):
-    """Return the authenticated user's profile including organization info."""
-    return current_user.to_dict(include_organization=True)
+    """The signed-in account and what it may do."""
+    return account_view(principal)
 
 
 @router.put("/auth/profile", response_model=UserResponse)
@@ -355,7 +364,7 @@ async def update_profile(
     if not success:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error)
 
-    return user.to_dict()
+    return account_view(await principals.resolve(db, user))
 
 
 @router.post("/auth/change-password")
@@ -492,7 +501,7 @@ async def resend_verification(
 
 if settings.debug:
     @router.get("/auth/test")
-    async def test_auth(current_user: User = Depends(get_current_admin_user)):
+    async def test_auth(current_user: Principal = Depends(get_current_admin_user)):
         """Test endpoint — only available in debug/development mode."""
         return {
             "status": "operational",

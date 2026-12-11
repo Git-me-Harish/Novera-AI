@@ -4,7 +4,8 @@ import { AuthProvider } from './contexts/AuthContext';
 import { AppearanceProvider } from './contexts/AppearanceContext';
 import { ConversationProvider } from './contexts/ConversationContext';
 import Layout from './components/Layout';
-import ProtectedRoute from './components/ProtectedRoute';
+import ProtectedRoute, { PlatformPermission } from './components/ProtectedRoute';
+import PlatformLayout from './components/platform/PlatformLayout';
 import ToastContainer from './components/common/ToastContainer';
 import { PageLoader } from './ui';
 
@@ -28,8 +29,14 @@ const AISettingsPage = lazy(() => import('./pages/admin/AISettingsPage'));
 const EvaluationPage = lazy(() => import('./pages/admin/EvaluationPage'));
 const EvalSetPage = lazy(() => import('./pages/admin/EvalSetPage'));
 const CustomizationPage = lazy(() => import('./pages/admin/CustomizationPage'));
+const PlatformOverviewPage = lazy(() => import('./pages/platform/PlatformOverviewPage'));
+const OrganizationsPage = lazy(() => import('./pages/platform/OrganizationsPage'));
+const OrganizationDetailPage = lazy(() => import('./pages/platform/OrganizationDetailPage'));
+const StaffPage = lazy(() => import('./pages/platform/StaffPage'));
+const PlatformAuditPage = lazy(() => import('./pages/platform/PlatformAuditPage'));
 
 const admin = (page: JSX.Element) => <ProtectedRoute adminOnly>{page}</ProtectedRoute>;
+const needs = (permission: string, page: JSX.Element) => <PlatformPermission permission={permission}>{page}</PlatformPermission>;
 
 function AppRoutes() {
   return (
@@ -43,6 +50,28 @@ function AppRoutes() {
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/verify-email" element={<VerifyEmailPage />} />
           <Route path="/accept-invite" element={<AcceptInvitePage />} />
+
+          {/* The platform console: Novera's staff only, apart from every organization. */}
+          <Route
+            path="/platform/*"
+            element={
+              <ProtectedRoute area="platform">
+                <PlatformLayout>
+                  <Suspense fallback={<PageLoader />}>
+                    <Routes>
+                      <Route index element={needs('platform.tenants.read', <PlatformOverviewPage />)} />
+                      <Route path="organizations" element={needs('platform.tenants.read', <OrganizationsPage />)} />
+                      <Route path="organizations/:organizationId" element={needs('platform.tenants.read', <OrganizationDetailPage />)} />
+                      <Route path="staff" element={needs('platform.roles.manage', <StaffPage />)} />
+                      <Route path="audit" element={needs('platform.audit.read', <PlatformAuditPage />)} />
+                      <Route path="profile" element={<ProfilePage />} />
+                      <Route path="*" element={<Navigate to="/platform" replace />} />
+                    </Routes>
+                  </Suspense>
+                </PlatformLayout>
+              </ProtectedRoute>
+            }
+          />
 
           <Route
             path="/*"

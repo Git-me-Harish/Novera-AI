@@ -36,7 +36,10 @@ async def test_counts_each_organization_without_naming_it(world, tmp_path):
     assert birch["documents"] == 1 and birch["chunks"] == 1 and birch["messages"] == 2
     assert birch["answer_keys"] == 1 and birch["answer_key_cases"] == 1 and birch["open_invitations"] == 1
     assert report["per_organization"][str(world.cobalt.org.id)]["suspended"] is True
-    assert report["platform_accounts_by_home_org"][str(world.home.id)] == 1
+    # Platform accounts belong to no organization.
+    platform_homes = report["platform_accounts_by_home_org"]
+    assert platform_homes.get("none", 0) >= 1
+    assert not set(platform_homes) & {str(t.org.id) for t in world.tenants}
     # The upload folder holds exactly the canary documents' files, and each is referenced.
     assert report["files"]["files_on_disk"] == 3
     assert report["files"]["files_no_document_points_to"] == 0

@@ -222,7 +222,7 @@ async def test_nobody_signed_in_is_refused(world, http):
 async def test_a_forged_token_is_refused(world, http):
     from jose import jwt
 
-    forged = jwt.encode({"sub": str(world.platform.id), "role": "super_admin", "type": "access",
+    forged = jwt.encode({"sub": str(world.platform.id), "role": "platform", "type": "access",
                          "organization_id": str(world.birch.org.id)}, "not-the-secret", algorithm="HS256")
     wrong = await _refusals(http, NON_PUBLIC, {"Authorization": f"Bearer {forged}"}, world.birch.ids, REFUSED)
     assert not wrong, "\n".join(wrong)
@@ -321,7 +321,8 @@ async def test_the_platform_account_is_refused_on_every_tenant_route(world, http
 
 
 async def test_the_platform_account_still_manages_organizations(world, http):
-    listed = await http.get(f"{rp.V1}/super-admin/organizations", headers=bearer(world.platform))
+    listed = await http.get(f"{rp.V1}/platform/organizations", headers=bearer(world.platform),
+                            params={"search": world.tag, "limit": 100})
     assert listed.status_code == 200, listed.text
     assert str(world.birch.org.id) in listed.text
     # Organization metadata only: none of Birch's documents, conversations or answer keys.

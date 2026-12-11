@@ -21,8 +21,8 @@ export const USERS = {
   },
   platform: {
     id: '00000000-0000-4000-8000-0000000000c3', email: 'ops@novera.example', username: 'ops', full_name: 'Platform Ops',
-    avatar_url: null, role: 'super_admin', is_active: true, is_verified: true, preferences: {}, metadata: {},
-    organization_id: null, created_at: ago(24 * 30),
+    avatar_url: null, role: 'platform', is_active: true, is_verified: true, preferences: {}, metadata: {},
+    organization_id: null, created_at: ago(24 * 30), platform_roles: ['platform_owner'] as string[], permissions: [] as string[],
   },
 };
 

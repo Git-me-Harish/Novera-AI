@@ -18,6 +18,7 @@ from app.db.session import engine
 from tests.direct_db import direct_session
 from app.models.document import Document
 from app.models.organization import Organization
+from app.models.platform import PlatformRoleAssignment
 from app.models.tenancy import AuditEvent, OrganizationInvitation
 from app.models.user import RefreshToken, User
 
@@ -32,6 +33,14 @@ async def _make_user(org_id, role="user", tag=None, active=True):
                 role=role, is_active=active, is_verified=True)
     async with direct_session() as db:
         db.add(user)
+        await db.commit()
+    return user
+
+
+async def _make_platform_account(*roles):
+    user = await _make_user(None, "platform")
+    async with direct_session() as db:
+        db.add_all([PlatformRoleAssignment(user_id=user.id, role=role) for role in roles])
         await db.commit()
     return user
 
@@ -62,7 +71,7 @@ async def world():
     w.admin = await _make_user(orgs[0].id, "org_admin")
     w.member = await _make_user(orgs[0].id, "user")
     w.other_admin = await _make_user(orgs[1].id, "org_admin")
-    w.root = await _make_user(None, "super_admin")
+    w.root = await _make_platform_account("platform_owner")
     yield w
     async with direct_session() as db:
         ids = [o.id for o in orgs]
@@ -92,7 +101,7 @@ async def _role(user_id):
 
 # ── privilege escalation ─────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("role", ["super_admin", "org_admin"])
+@pytest.mark.parametrize("role", ["platform", "org_admin"])
 async def test_org_admin_cannot_escalate_anyone(world, http, role):
     for target in (world.admin, world.member):
         if target.role == role:
@@ -117,19 +126,19 @@ async def test_org_admin_cannot_touch_another_organization(world, http):
     assert other.is_active
 
 
-async def test_org_admin_cannot_take_over_a_super_admin(world, http):
+async def test_org_admin_cannot_take_over_a_platform_account(world, http):
     # The reset endpoint had no scoping at all: any org admin could set a
-    # super admin's password.
+    # platform account's password.
     response = await http.post(f"{API}/admin/users/{world.root.id}/reset-password",
                                headers=_token(world.admin), json={"new_password": "Takeover-Passw0rd!"})
     assert response.status_code == 404
 
 
 async def test_the_last_admin_cannot_be_removed(world, http):
-    # Not by the platform: revoking the only owner would leave nobody to run the organization.
-    revoke = await http.post(f"{API}/super-admin/organizations/{world.org.id}/revoke-admin",
-                             headers=_token(world.root), params={"user_id": str(world.admin.id)})
-    assert revoke.status_code == 409 and "at least one active admin" in revoke.text
+    # Not by the platform: removing the only owner would leave nobody to run the organization.
+    revoke = await http.delete(f"{API}/platform/organizations/{world.org.id}/owners/{world.admin.id}",
+                               headers=_token(world.root))
+    assert revoke.status_code == 409 and "keep an active owner" in revoke.text
     # Not from inside: nobody in the organization can change or deactivate its owner.
     second = await _make_user(world.org.id, "admin")
     for change in ({"role": "user"}, {"is_active": False}):
@@ -310,7 +319,7 @@ async def test_suspension_locks_out_existing_sessions_and_logins(world, http):
     assert login.status_code == 200, login.text
     refresh_token = login.json()["refresh_token"]
 
-    suspended = await http.post(f"{API}/super-admin/organizations/{world.org.id}/suspend",
+    suspended = await http.post(f"{API}/platform/organizations/{world.org.id}/suspend",
                                 headers=_token(world.root), json={"reason": "Unpaid invoice"})
     assert suspended.status_code == 200, suspended.text
 
@@ -319,34 +328,34 @@ async def test_suspension_locks_out_existing_sessions_and_logins(world, http):
     assert (await http.post(f"{API}/auth/login",
                             json={"email": world.member.email, "password": PASSWORD})).status_code == 401
     assert (await http.post(f"{API}/auth/refresh", json={"refresh_token": refresh_token})).status_code == 401
-    # Other tenants and super admins are unaffected.
+    # Other tenants and platform staff are unaffected.
     assert (await http.get(f"{API}/chat/conversations", headers=_token(world.other_admin))).status_code == 200
 
-    await http.post(f"{API}/super-admin/organizations/{world.org.id}/reactivate", headers=_token(world.root))
+    await http.post(f"{API}/platform/organizations/{world.org.id}/reactivate", headers=_token(world.root))
     assert (await http.get(f"{API}/chat/conversations", headers=member_headers)).status_code == 200
     assert await _audit(world.org.id, "organization.suspended")
     assert await _audit(world.org.id, "organization.reactivated")
 
 
 async def test_org_admins_cannot_suspend_or_change_limits(world, http):
-    assert (await http.post(f"{API}/super-admin/organizations/{world.org.id}/suspend", headers=_token(world.admin),
+    assert (await http.post(f"{API}/platform/organizations/{world.org.id}/suspend", headers=_token(world.admin),
                             json={"reason": "nope"})).status_code == 403
-    assert (await http.put(f"{API}/super-admin/organizations/{world.org.id}/limits", headers=_token(world.admin),
+    assert (await http.put(f"{API}/platform/organizations/{world.org.id}/rate-limits", headers=_token(world.admin),
                            json={"api_per_minute": 1})).status_code == 403
 
 
-async def test_settings_update_cannot_wipe_ai_settings_and_limits_can_be_cleared(world, http):
+async def test_platform_update_never_touches_settings_and_limits_can_be_cleared(world, http):
+    # The organization's settings hold its AI configuration and keys: the
+    # platform neither reads nor writes them.
     await _set_org(world.org.id, settings={"ai": {"temperature": 0.1}}, max_users=50)
-    root = _token(world.root)
-    protected = await http.put(f"{API}/super-admin/organizations/{world.org.id}", headers=root,
-                               json={"settings": {"ai": {}}})
-    assert protected.status_code == 400
-    merged = await http.put(f"{API}/super-admin/organizations/{world.org.id}", headers=root,
-                            json={"settings": {"theme": "dark"}, "max_users": None})
-    assert merged.status_code == 200, merged.text
+    updated = await http.patch(f"{API}/platform/organizations/{world.org.id}", headers=_token(world.root),
+                               json={"settings": {"ai": {}}, "max_users": None, "display_name": "Renamed"})
+    assert updated.status_code == 200, updated.text
+    assert "settings" not in updated.json()
     async with direct_session() as db:
         org = (await db.execute(select(Organization).where(Organization.id == world.org.id))).scalar_one()
-    assert org.settings == {"ai": {"temperature": 0.1}, "theme": "dark"} and org.max_users is None
+    assert org.settings == {"ai": {"temperature": 0.1}}
+    assert org.max_users is None and org.display_name == "Renamed"
 
 
 async def test_permanent_delete_requires_suspension_and_removes_files(world, http, tmp_path):
@@ -364,7 +373,7 @@ async def test_permanent_delete_requires_suspension_and_removes_files(world, htt
                         uploaded_by=owner.id, organization_id=victim.id))
         await db.commit()
     root = _token(world.root)
-    url = f"{API}/super-admin/organizations/{victim.id}"
+    url = f"{API}/platform/organizations/{victim.id}"
     assert (await http.request("DELETE", url, headers=root, json={"confirm_name": victim.name})).status_code == 409
     await http.post(f"{url}/suspend", headers=root, json={"reason": "Contract ended"})
     assert (await http.request("DELETE", url, headers=root, json={"confirm_name": "wrong"})).status_code == 409
@@ -377,8 +386,8 @@ async def test_permanent_delete_requires_suspension_and_removes_files(world, htt
         platform_event = (await db.execute(select(AuditEvent).where(
             AuditEvent.action == "organization.deleted", AuditEvent.target_id == str(victim.id)
         ))).scalar_one()
-        assert platform_event.organization_id is None
-        await db.execute(delete(AuditEvent).where(AuditEvent.id == platform_event.id))
+        assert platform_event.organization_id is None and platform_event.subject_organization_id == victim.id
+        await db.execute(delete(AuditEvent).where(AuditEvent.subject_organization_id == victim.id))
         await db.commit()
 
 
@@ -470,7 +479,7 @@ async def test_failed_logins_are_audited_without_secrets(world, http):
 async def test_per_organization_rate_limit_is_isolated(world, http):
     from app.services.tenancy import limits
 
-    response = await http.put(f"{API}/super-admin/organizations/{world.org.id}/limits", headers=_token(world.root),
+    response = await http.put(f"{API}/platform/organizations/{world.org.id}/rate-limits", headers=_token(world.root),
                               json={"api_per_minute": 3})
     assert response.json()["effective"]["api_per_minute"] == 3
     limits.invalidate(world.org.id)
@@ -529,11 +538,18 @@ async def test_platform_accounts_belong_to_no_organization(world):
     from scripts import create_platform_account
 
     tag = uuid4().hex[:8]
-    user_id = await create_platform_account.create(f"ops-{tag}@example.com", f"ops-{tag}", None, PASSWORD)
+    user_id = await create_platform_account.create(f"ops-{tag}@example.com", f"ops-{tag}", None, PASSWORD,
+                                                   ("platform_support", "platform_auditor"))
     try:
         async with direct_session() as db:
             created = (await db.execute(select(User).where(User.id == user_id))).scalar_one()
-        assert created.role == "super_admin" and created.organization_id is None
+            roles = set((await db.execute(select(PlatformRoleAssignment.role).where(
+                PlatformRoleAssignment.user_id == created.id))).scalars())
+        assert created.role == "platform" and created.organization_id is None
+        assert roles == {"platform_support", "platform_auditor"}
+        # The first account defaults to platform owner; unknown roles are refused.
+        with pytest.raises(SystemExit):
+            await create_platform_account.create(f"x-{tag}@example.com", f"x-{tag}", None, PASSWORD, ("god",))
         # Never a second identity on an existing email: platform staff are not converted customers.
         with pytest.raises(SystemExit):
             await create_platform_account.create(world.admin.email, f"x-{tag}", None, PASSWORD)

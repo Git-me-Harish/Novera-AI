@@ -18,6 +18,7 @@ from starlette.requests import Request
 from app.db.row_security import system_scope
 from app.models.document import Chunk, Document
 from app.models.organization import Organization
+from app.core.principal import Principal
 from app.models.user import RefreshToken, User
 from app.services.tenancy import audit
 from app.services.tenancy.audit import Action
@@ -35,7 +36,7 @@ def _invalidate_caches(organization_id: Any) -> None:
     limits.invalidate(organization_id)
 
 
-async def suspend(db: AsyncSession, org: Organization, *, actor: User, reason: str,
+async def suspend(db: AsyncSession, org: Organization, *, actor: Principal, reason: str,
                   request: Optional[Request] = None) -> Organization:
     if not org.is_active:
         raise LifecycleError("Organization is already suspended")
@@ -47,7 +48,7 @@ async def suspend(db: AsyncSession, org: Organization, *, actor: User, reason: s
     # survive a later reactivation of a compromised tenant.
     member_ids = select(User.id).where(User.organization_id == org.id)
     await db.execute(update(RefreshToken).where(RefreshToken.user_id.in_(member_ids)).values(revoked=True))
-    audit.record(db, Action.ORG_SUSPENDED, actor=actor, organization_id=org.id,
+    audit.record_staff_action(db, Action.ORG_SUSPENDED, actor=actor, organization_id=org.id,
                  target_type="organization", target_id=org.id, details={"reason": reason},
                  request=request)
     await db.commit()
@@ -56,7 +57,7 @@ async def suspend(db: AsyncSession, org: Organization, *, actor: User, reason: s
     return org
 
 
-async def reactivate(db: AsyncSession, org: Organization, *, actor: User,
+async def reactivate(db: AsyncSession, org: Organization, *, actor: Principal,
                      request: Optional[Request] = None) -> Organization:
     if org.is_active:
         raise LifecycleError("Organization is already active")
@@ -65,7 +66,7 @@ async def reactivate(db: AsyncSession, org: Organization, *, actor: User,
     org.suspended_at = None
     org.suspended_reason = None
     org.updated_at = datetime.now(timezone.utc)
-    audit.record(db, Action.ORG_REACTIVATED, actor=actor, organization_id=org.id,
+    audit.record_staff_action(db, Action.ORG_REACTIVATED, actor=actor, organization_id=org.id,
                  target_type="organization", target_id=org.id,
                  details={"previous_reason": previous_reason}, request=request)
     await db.commit()
@@ -73,7 +74,7 @@ async def reactivate(db: AsyncSession, org: Organization, *, actor: User,
     return org
 
 
-async def delete_permanently(db: AsyncSession, org: Organization, *, actor: User, confirm_name: str,
+async def delete_permanently(db: AsyncSession, org: Organization, *, actor: Principal, confirm_name: str,
                              request: Optional[Request] = None) -> dict[str, int]:
     """Remove the organization, its users, documents, chunks, conversations and files."""
     if org.is_active:
@@ -103,8 +104,8 @@ async def delete_permanently(db: AsyncSession, org: Organization, *, actor: User
         await db.execute(delete(User).where(User.id.in_(member_ids)))
     org_id, org_name = org.id, org.name
     await db.delete(org)
-    # Recorded as a platform event: the org's own audit rows go with it.
-    audit.record(db, Action.ORG_DELETED, actor=actor, organization_id=None,
+    # Recorded only in the platform log: the organization's own log goes with it.
+    audit.record_staff_action(db, Action.ORG_DELETED, actor=actor, organization_id=org_id, tell_organization=False,
                  target_type="organization", target_id=org_id,
                  details={"name": org_name, "users": len(member_ids), "documents": len(doc_ids)},
                  request=request)

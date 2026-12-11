@@ -35,7 +35,7 @@ from app.db.session import init_db, close_db
 from app.api.dependencies.authorization import enforce_route_policy
 from app.api.endpoints import (
     health, documents, auth, chat, search,
-    admin, document_editor, customization, organization, ai_settings,
+    admin, document_editor, customization, platform, ai_settings,
     conversations, tenant_admin, evaluation,
 )
 from app.middleware.rate_limit import RateLimitMiddleware
@@ -202,7 +202,7 @@ for _router, _tag in [
     (conversations.router,   "Conversations"),
     (chat.router,            "Chat"),
     (customization.router,   "Customization"),
-    (organization.router,    "Super Admin - Organizations"),
+    (platform.router,        "Platform"),
     (admin.router,           "Admin"),
     (document_editor.router, "Document Editor"),
     (ai_settings.router,     "AI Settings"),

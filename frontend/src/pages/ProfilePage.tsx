@@ -5,12 +5,13 @@ import { useAuth } from '../contexts/AuthContext';
 import { useAppearance, type ModePreference } from '../contexts/AppearanceContext';
 import api, { errorMessage } from '../services/api';
 import ChangePasswordModal from '../components/profile/ChangePasswordModal';
+import { PLATFORM_ROLE_LABEL, type PlatformRole } from '../services/platform';
 import { Avatar, Badge, Button, Field, Input, Notice, PageHeader, Segmented } from '../ui';
 import { toast } from '../utils/toast';
 
 const ROLE_LABEL: Record<string, string> = {
-  super_admin: 'Platform administrator',
-  org_admin: 'Organization administrator',
+  platform: 'Novera staff',
+  org_admin: 'Organization owner',
   admin: 'Administrator',
   user: 'Member',
 };
@@ -85,6 +86,9 @@ export default function ProfilePage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Badge tone="outline">{ROLE_LABEL[user.role] ?? user.role}</Badge>
+          {(user.platform_roles ?? []).map((role) => (
+            <Badge key={role} tone="info">{PLATFORM_ROLE_LABEL[role as PlatformRole] ?? role}</Badge>
+          ))}
           {user.is_verified ? <Badge tone="success">Email verified</Badge> : <Badge tone="warning">Email not verified</Badge>}
         </div>
       </div>

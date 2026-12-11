@@ -12,8 +12,8 @@ else, and its chunk's embedding points in its own direction (a different
 one-hot axis), so a leak shows up as a marker, a domain or a nearest
 neighbour from the wrong organization.
 
-The platform account (today's ``super_admin``) lives in a home organization
-of its own, as it does on production, and belongs to none of the three.
+The platform account is Novera staff: it belongs to no organization and
+holds the platform owner role, the most a platform account can hold.
 
 ``snapshot(org_id)`` fingerprints every row an organization owns, so a test
 can prove that an attempt changed nothing.
@@ -34,6 +34,7 @@ from app.models.conversation import Conversation, ConversationMessage
 from app.models.document import Chunk, Document
 from app.models.evaluation import EvalCase, EvalSet
 from app.models.organization import Organization
+from app.models.platform import PlatformRoleAssignment
 from app.models.tenancy import OrganizationInvitation
 from app.models.user import User
 
@@ -79,7 +80,7 @@ class Tenant:
         return (self.marker, self.email_domain)
 
 
-def _user(org_id: UUID, role: str, domain: str, label: str) -> User:
+def _user(org_id: UUID | None, role: str, domain: str, label: str) -> User:
     tag = uuid4().hex[:8]
     return User(id=uuid4(), email=f"{label}-{tag}@{domain}", username=f"{label}-{tag}",
                 hashed_password=_password_hash(), organization_id=org_id, role=role,
@@ -165,20 +166,18 @@ async def build_world(files: Path) -> SimpleNamespace:
     acme, acme_rows = _tenant("acme", tag, 0, files)
     birch, birch_rows = _tenant("birch", tag, 1, files)
     cobalt, cobalt_rows = _tenant("cobalt", tag, 2, files, active=False)
-    home = Organization(id=uuid4(), name=f"canary-platform-{tag}", slug=f"canary-platform-{tag}",
-                        display_name="Canary platform home")
-    platform = _user(home.id, "super_admin", f"platform-{tag}.canary.invalid", "platform")
+    platform = _user(None, "platform", f"platform-{tag}.canary.invalid", "platform")
     async with system_session("test: build the canary organizations") as db:
         for layer in range(4):
             for rows in (acme_rows, birch_rows, cobalt_rows):
                 db.add_all(rows[layer])
-            if layer == 0:
-                db.add(home)
             if layer == 1:
                 db.add(platform)
+                await db.flush()
+                db.add(PlatformRoleAssignment(user_id=platform.id, role="platform_owner"))
             await db.flush()
         await db.commit()
-    return SimpleNamespace(tag=tag, acme=acme, birch=birch, cobalt=cobalt, home=home, platform=platform,
+    return SimpleNamespace(tag=tag, acme=acme, birch=birch, cobalt=cobalt, platform=platform,
                            tenants=(acme, birch, cobalt))
 
 
@@ -189,7 +188,7 @@ _BY_ORG = [
 
 
 async def destroy_world(world: SimpleNamespace) -> None:
-    orgs = [str(t.org.id) for t in world.tenants] + [str(world.home.id)]
+    orgs = [str(t.org.id) for t in world.tenants]
     async with system_session("test: remove the canary organizations") as db:
         users = "SELECT id FROM users WHERE organization_id = ANY(CAST(:orgs AS uuid[]))"
         docs = "SELECT id FROM documents WHERE organization_id = ANY(CAST(:orgs AS uuid[]))"
@@ -198,14 +197,16 @@ async def destroy_world(world: SimpleNamespace) -> None:
             f"DELETE FROM password_reset_tokens WHERE user_id IN ({users})",
             f"DELETE FROM email_verification_tokens WHERE user_id IN ({users})",
             f"DELETE FROM audit_events WHERE actor_user_id IN ({users})",
+            "DELETE FROM audit_events WHERE actor_user_id = :platform OR subject_organization_id = ANY(CAST(:orgs AS uuid[]))",
             *(f"DELETE FROM {table} WHERE organization_id = ANY(CAST(:orgs AS uuid[]))" for table in _BY_ORG),
             f"DELETE FROM chunk_edit_history WHERE document_id IN ({docs})",
             f"DELETE FROM chunks WHERE document_id IN ({docs})",
             "DELETE FROM documents WHERE organization_id = ANY(CAST(:orgs AS uuid[]))",
             "DELETE FROM users WHERE organization_id = ANY(CAST(:orgs AS uuid[]))",
             "DELETE FROM organizations WHERE id = ANY(CAST(:orgs AS uuid[]))",
+            "DELETE FROM users WHERE id = :platform",
         ):
-            await db.execute(text(sql), {"orgs": orgs})
+            await db.execute(text(sql), {"orgs": orgs, "platform": str(world.platform.id)})
         await db.commit()
 
 

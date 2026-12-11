@@ -94,19 +94,54 @@ storage (S3/R2) removes both limits: the worker then becomes its own service
   answers show no citations.
 - Try voice input in the browser.
 
-### Platform accounts
+### Platform accounts and the console
 
-Platform accounts run Novera itself: they create, suspend and set limits on
-organizations, and hold no access to any organization's documents,
-conversations or people. They belong to no organization. Create one in the
-web service's **Shell** tab:
+Platform accounts are Novera's staff. They work in the platform console
+(`/platform`), belong to no organization, and hold no access to any
+organization's documents, conversations, settings or people: the console
+shows organizations as names, limits and counts only.
+
+What each account may do comes from its platform roles:
+
+| Role | May |
+|---|---|
+| Platform owner | everything below, and change who holds which platform role |
+| Operator | create, suspend, reactivate, limit and delete organizations; appoint owners |
+| Support | see organizations; ask an organization for support access (next release) |
+| Auditor | see organizations; read the platform audit log |
+
+Accounts are created only in the web service's **Shell** tab. The first one
+must be a platform owner (the default):
 
 ```bash
 cd /app && python -m scripts.create_platform_account --email <ops email> --username <name>
+# another role, or several:
+cd /app && python -m scripts.create_platform_account --email <email> --username <name> --role platform_support
 ```
 
 The password is asked for twice. A platform account is always a new
-identity: the command never converts an organization's administrator.
+identity: the command never converts an organization's administrator. After
+that, a platform owner changes roles and deactivates staff on the console's
+**Staff & roles** page. Nobody changes their own roles, and at least one
+active platform owner always remains. Role changes apply on the next request;
+deactivation signs the person out everywhere.
+
+Everything staff do is in the platform audit log (**Audit log** in the
+console). Changes to an organization are also written to that
+organization's own audit log, so its administrators see them.
+
+Migration `20261211_platform_roles` adds the role table, makes every former
+`super_admin` a `platform` account holding **Platform owner**, and adds
+`audit_events.subject_organization_id`. It deletes nothing. To undo it:
+
+```bash
+cd /app && alembic downgrade 20261208_chunk_rls
+```
+
+Undoing it turns platform owners back into `super_admin`; staff with only
+other roles keep their accounts but can do nothing (the older code does not
+know their role), and audit events no longer record which organization a
+staff action concerned.
 
 ### Tenancy inventory (read-only, before any tenancy migration)
 

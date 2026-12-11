@@ -10,9 +10,12 @@ import {
   SOURCES, USAGE, USERS, customization, GROUNDED,
 } from './fixtures';
 import { evaluationState, handleEvaluation, type EvalMockState } from './mock-evaluation';
+import { handlePlatform, platformPermissions, platformState, type PlatformMockState } from './mock-platform';
 
 export interface MockOptions {
   role?: 'admin' | 'member' | 'platform';
+  /** Platform roles of the platform account (default: platform_owner). */
+  platformRoles?: string[];
   signedOut?: boolean;
   theme?: unknown;
   registrationMode?: 'invite_only' | 'self_serve' | 'disabled';
@@ -50,6 +53,7 @@ export interface MockState {
   conversations: typeof CONVERSATIONS;
   documents: typeof DOCUMENTS;
   evaluation: EvalMockState;
+  platform: PlatformMockState;
 }
 
 // A JWT-shaped token with a far-future expiry (the app reads only ``exp``).
@@ -60,7 +64,10 @@ const json = (route: Route, body: unknown, status = 200) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
 export async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState> {
-  const user = options.role === 'member' ? USERS.member : options.role === 'platform' ? USERS.platform : USERS.admin;
+  const platformRoles = options.platformRoles ?? ['platform_owner'];
+  const user = options.role === 'member' ? USERS.member
+    : options.role === 'platform' ? { ...USERS.platform, platform_roles: platformRoles, permissions: platformPermissions(platformRoles) }
+      : USERS.admin;
   const state: MockState = {
     unhandled: [],
     savedThemes: [],
@@ -68,6 +75,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     conversations: options.empty ? [] : structuredClone(CONVERSATIONS),
     documents: options.empty ? [] : structuredClone(DOCUMENTS),
     evaluation: evaluationState(options.evaluationEmpty),
+    platform: platformState(USERS.platform.id, platformRoles),
   };
 
   if (!options.signedOut) {
@@ -228,6 +236,13 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       return json(route, { detail: 'Not enough permissions. Admin access required.' }, 403);
     }
     if (path.startsWith('/evaluation')) return handleEvaluation(route, method, path, url, body, state.evaluation);
+    if (path.startsWith('/platform/')) {
+      // Like the server: only platform accounts reach the console's API.
+      if (user.role !== 'platform') return json(route, { detail: 'You do not have permission to do that' }, 403);
+      const handled = await handlePlatform(route, method, path, url, body, state.platform,
+        { id: user.id, email: user.email, permissions: (user as { permissions: string[] }).permissions });
+      if (handled !== null) return handled;
+    }
 
     // ── administration ──
     if (key === 'GET /admin/users') return json(route, { total: MEMBERS.length, users: MEMBERS });

@@ -15,7 +15,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies.auth import get_current_admin_user, get_current_user
+from app.api.dependencies.auth import get_current_admin_user, get_principal
+from app.core.principal import Principal
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.document import Chunk as ChunkModel
@@ -186,7 +187,7 @@ def _export_selected_to_markdown(conversation: Dict[str, Any]) -> str:
 async def chat(
     request: ChatRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_principal),
 ):
     """Chat with the AI assistant using the full RAG pipeline."""
     user_id = str(current_user.id)
@@ -294,7 +295,7 @@ class StarterQuestions(BaseModel):
 @router.get("/chat/starters", response_model=StarterQuestions)
 async def chat_starters(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_principal),
 ):
     """Two starter questions written from this organization's documents."""
     from app.services.generation.starter_questions import starter_questions
@@ -325,7 +326,7 @@ class FollowUps(BaseModel):
 async def conversation_follow_ups(
     conversation_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_principal),
 ):
     """Up to two follow-up questions for the latest answer (asked for after it is shown)."""
     from app.api.endpoints.conversations import _owned
@@ -352,7 +353,7 @@ async def transcribe_question(
     audio: UploadFile = File(...),
     language: Optional[str] = Form(None, max_length=16),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_principal),
 ):
     """Transcribe a dictated question when the browser cannot (voice input fallback).
 
@@ -391,7 +392,7 @@ async def transcribe_question(
 
 
 @router.get("/chat/test", dependencies=[Depends(_require_debug_mode)])
-async def test_chat(current_user: User = Depends(get_current_admin_user)):
+async def test_chat(current_user: Principal = Depends(get_current_admin_user)):
     """Test endpoint — development only."""
     return {
         "status": "operational",
@@ -411,7 +412,7 @@ async def test_chat(current_user: User = Depends(get_current_admin_user)):
 async def get_conversation_analytics(
     conversation_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_principal),
 ):
     user_id = str(current_user.id)
     try:
@@ -470,7 +471,7 @@ async def export_conversation(
     conversation_id: str,
     format: str = Query("markdown", pattern="^(markdown|json|pdf)$"),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_principal),
 ):
     user_id = str(current_user.id)
     try:
@@ -521,7 +522,7 @@ async def export_selected_messages(
     conversation_id: str,
     request: SelectiveExportRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_principal),
 ):
     user_id = str(current_user.id)
     try:
@@ -587,7 +588,7 @@ async def export_selected_messages(
 async def get_conversation_token_stats(
     conversation_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_principal),
 ):
     user_id = str(current_user.id)
     try:
@@ -660,7 +661,7 @@ async def get_conversation_token_stats(
 @router.get("/chat/debug/database", dependencies=[Depends(_require_debug_mode)])
 async def debug_database(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: Principal = Depends(get_current_admin_user),
 ):
     if not current_user.organization_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User is not assigned to an organization")
@@ -724,7 +725,7 @@ async def debug_database(
 @router.get("/chat/debug/chunks", dependencies=[Depends(_require_debug_mode)])
 async def debug_chunks(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: Principal = Depends(get_current_admin_user),
 ):
     if not current_user.organization_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User is not assigned to an organization")
@@ -778,7 +779,7 @@ async def debug_chunks(
 
 
 @router.get("/chat/debug/test-embedding", dependencies=[Depends(_require_debug_mode)])
-async def test_embedding(current_user: User = Depends(get_current_admin_user)):
+async def test_embedding(current_user: Principal = Depends(get_current_admin_user)):
     from app.services.embedding.embedding_service import embedding_service
     test_text = "This is a test sentence to verify embeddings are working."
     try:
@@ -802,7 +803,7 @@ async def test_embedding(current_user: User = Depends(get_current_admin_user)):
 @router.get("/chat/debug/config", dependencies=[Depends(_require_debug_mode)])
 async def debug_config(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_admin_user),
+    current_user: Principal = Depends(get_current_admin_user),
 ):
     from app.services.ai.registry import chat_chain_for, rerank_client
     from app.services.embedding.embedding_service import embedding_service

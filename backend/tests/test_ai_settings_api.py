@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from tests.auth_override import authorize_as
-from app.api.dependencies.auth import get_current_org_admin
+from app.api.dependencies.auth import get_current_admin_user
 from app.db.session import get_db
 from app.main import app
 from app.services.ai import registry
@@ -45,13 +45,13 @@ def api(monkeypatch):
     org = SimpleNamespace(id=ORG_ID, settings={})
     session = FakeSession(org)
     admin = SimpleNamespace(id=uuid4(), organization_id=ORG_ID, role="org_admin",
-                            is_super_admin=lambda: False, is_org_admin=lambda: True)
+                            is_platform=lambda: False, is_org_admin=lambda: True)
 
     async def fake_db():
         yield session
 
     app.dependency_overrides[get_db] = fake_db
-    app.dependency_overrides[get_current_org_admin] = lambda: admin
+    app.dependency_overrides[get_current_admin_user] = lambda: admin
     authorize_as(app, admin)
     monkeypatch.setattr(registry, "_platform_clients", lambda: [
         OpenAICompatibleChat(ModelSpec("openai", "platform-model", "k"))

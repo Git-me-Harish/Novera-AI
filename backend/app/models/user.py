@@ -16,9 +16,8 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-# Role hierarchy constants — add new roles here once
-# Organization administrators. The platform role (super_admin) is not one:
-# platform staff hold no permission inside any organization (Phase 6, D1).
+# Organization administrators. Platform (staff) accounts are not: they hold
+# no permission inside any organization (Phase 6, D1).
 _ADMIN_ROLES = frozenset({"admin", "org_admin"})
 _ORG_ADMIN_ROLES = frozenset({"admin", "org_admin"})
 
@@ -74,8 +73,9 @@ class User(Base):
     def is_admin(self) -> bool:
         return self.role in _ADMIN_ROLES
 
-    def is_super_admin(self) -> bool:
-        return self.role == "super_admin"
+    def is_platform(self) -> bool:
+        """A Novera staff account: no organization; powers come from platform roles."""
+        return self.role == "platform"
 
     def is_org_admin(self) -> bool:
         return self.role in _ORG_ADMIN_ROLES

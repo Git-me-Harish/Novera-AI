@@ -14,7 +14,8 @@ from loguru import logger
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies.auth import get_current_user
+from app.api.dependencies.auth import get_principal
+from app.core.principal import Principal
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.conversation import TITLE_MAX_LENGTH
@@ -50,13 +51,13 @@ class BulkIds(BaseModel):
     ids: list[UUID] = Field(min_length=1, max_length=MAX_BULK)
 
 
-def _tenant(user: User) -> UUID:
+def _tenant(user: Principal) -> UUID:
     if not user.organization_id:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "User is not assigned to an organization")
     return user.organization_id
 
 
-async def _owned(db: AsyncSession, conversation_id: UUID, user: User, *, include_deleted=False):
+async def _owned(db: AsyncSession, conversation_id: UUID, user: Principal, *, include_deleted=False):
     conversation = await conversation_store.get_owned(
         db, conversation_id, organization_id=_tenant(user), user_id=user.id,
         include_deleted=include_deleted,
@@ -73,7 +74,7 @@ def _restorable_until(conversation) -> Optional[str]:
 
 
 async def load_conversation_dict(
-    db: AsyncSession, conversation_id: UUID, user: User, *, message_limit: int = 10_000
+    db: AsyncSession, conversation_id: UUID, user: Principal, *, message_limit: int = 10_000
 ) -> dict[str, Any]:
     """Full conversation for exports/analytics; raises 404 when not owned."""
     conversation = await _owned(db, conversation_id, user)
@@ -96,7 +97,7 @@ async def list_conversations(
     pinned: bool = Query(False, description="Only pinned conversations"),
     deleted: bool = Query(False, description="Recently deleted (restorable) conversations"),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: Principal = Depends(get_principal),
 ):
     """Pinned first, then most recent. Use ``next_cursor`` for the next page.
 
@@ -120,7 +121,7 @@ async def list_conversations(
 @router.get("/chat/conversations/stats")
 async def conversation_stats(
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: Principal = Depends(get_principal),
 ):
     return await conversation_store.owner_stats(db, organization_id=_tenant(user), user_id=user.id)
 
@@ -129,7 +130,7 @@ async def conversation_stats(
 async def bulk_delete(
     body: BulkIds,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: Principal = Depends(get_principal),
 ):
     """Soft-delete many; ids the caller does not own are silently ignored."""
     deleted = await conversation_store.soft_delete(
@@ -147,7 +148,7 @@ async def get_conversation(
     limit: int = Query(200, ge=1, le=1000),
     before: Optional[int] = Query(None, ge=1, description="Load messages older than this sequence"),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: Principal = Depends(get_principal),
 ):
     conversation = await _owned(db, conversation_id, user)
     messages, has_more = await conversation_store.messages(
@@ -168,7 +169,7 @@ async def update_conversation(
     conversation_id: UUID,
     body: ConversationUpdate,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: Principal = Depends(get_principal),
 ):
     conversation = await _owned(db, conversation_id, user)
     if body.title is not None:
@@ -189,7 +190,7 @@ async def update_conversation(
 async def delete_conversation(
     conversation_id: UUID,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: Principal = Depends(get_principal),
 ):
     """Soft delete: restorable until the retention window ends."""
     await _owned(db, conversation_id, user)
@@ -209,7 +210,7 @@ async def delete_conversation(
 async def restore_conversation(
     conversation_id: UUID,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: Principal = Depends(get_principal),
 ):
     conversation = await _owned(db, conversation_id, user, include_deleted=True)
     if conversation.deleted_at is None:
@@ -222,7 +223,7 @@ async def restore_conversation(
 async def delete_conversation_permanently(
     conversation_id: UUID,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: Principal = Depends(get_principal),
 ):
     """Irreversible. Only allowed from the deleted list, so it is always a deliberate second step."""
     conversation = await _owned(db, conversation_id, user, include_deleted=True)

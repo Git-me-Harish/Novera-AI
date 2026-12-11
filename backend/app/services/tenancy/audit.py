@@ -1,11 +1,18 @@
 """Append-only audit trail for security-relevant actions.
 
-Two ways to record:
+Three ways to record:
   * ``record(db, ...)`` adds the event to the caller's session, so it commits
     atomically with the action it describes (no event without the change,
     no change without the event);
+  * ``record_staff_action(db, ...)`` is ``record`` for something Novera's
+    staff did: the event goes to the platform audit log and, when it
+    concerns an organization, to that organization's own log as well;
   * ``record_independent(...)`` commits in its own session, for denials and
     failures whose request session will roll back (failed login, quota hit).
+
+Two logs read from one table: an organization's log is its rows; the
+platform log is the rows with no organization (``subject_organization_id``
+names the organization a platform event concerns).
 
 Audit failures are logged and never break the request.
 """
@@ -50,6 +57,11 @@ class Action:
     ORG_REACTIVATED = "organization.reactivated"
     ORG_DELETED = "organization.deleted"
     ORG_LIMITS_CHANGED = "organization.limits_changed"
+    ORG_OWNER_APPOINTED = "organization.owner_appointed"
+    ORG_OWNER_REMOVED = "organization.owner_removed"
+    PLATFORM_ROLES_CHANGED = "platform.roles_changed"
+    PLATFORM_STAFF_DEACTIVATED = "platform.staff_deactivated"
+    PLATFORM_STAFF_REACTIVATED = "platform.staff_reactivated"
     BRANDING_UPDATED = "organization.branding_updated"
     AI_SETTINGS_UPDATED = "ai_settings.updated"
     AI_SETTINGS_RESET = "ai_settings.reset"
@@ -93,11 +105,14 @@ def _build(
     target_id: Any = None,
     details: Optional[dict] = None,
     request: Optional[Request] = None,
+    subject_organization_id: Any = None,
+    platform: bool = False,
 ) -> AuditEvent:
-    if organization_id is None and actor is not None:
+    if organization_id is None and actor is not None and not platform:
         organization_id = getattr(actor, "organization_id", None)
     return AuditEvent(
         organization_id=organization_id,
+        subject_organization_id=subject_organization_id,
         actor_user_id=getattr(actor, "id", None),
         actor_email=getattr(actor, "email", None),
         actor_role=getattr(actor, "role", None),
@@ -130,6 +145,18 @@ def record(db: AsyncSession, action: str, **kwargs: Any) -> None:
         logger.error(f"Audit event {action} not recorded: {type(exc).__name__}")
 
 
+def record_staff_action(db: AsyncSession, action: str, *, organization_id: Any = None,
+                        tell_organization: bool = True, **kwargs: Any) -> None:
+    """Record something Novera's staff did, in the platform log and, if it concerns an organization, in its log too.
+
+    ``tell_organization=False`` keeps it out of the organization's log, for
+    an organization that is being deleted (its log goes with it).
+    """
+    record(db, action, organization_id=None, subject_organization_id=organization_id, platform=True, **kwargs)
+    if organization_id is not None and tell_organization:
+        record(db, action, organization_id=organization_id, **kwargs)
+
+
 async def record_independent(action: str, **kwargs: Any) -> None:
     """Commit an event on its own session (survives the caller's rollback).
 
@@ -153,6 +180,7 @@ def event_dict(event: AuditEvent) -> dict[str, Any]:
         "id": str(event.id),
         "created_at": event.created_at.isoformat(),
         "organization_id": str(event.organization_id) if event.organization_id else None,
+        "subject_organization_id": str(event.subject_organization_id) if event.subject_organization_id else None,
         "actor_user_id": str(event.actor_user_id) if event.actor_user_id else None,
         "actor_email": event.actor_email,
         "actor_role": event.actor_role,
@@ -171,7 +199,8 @@ async def list_events(
     db: AsyncSession,
     *,
     organization_id: Optional[UUID],
-    all_organizations: bool = False,
+    platform: bool = False,
+    subject_organization_id: Optional[UUID] = None,
     action: Optional[str] = None,
     actor_user_id: Optional[UUID] = None,
     outcome: Optional[str] = None,
@@ -180,9 +209,19 @@ async def list_events(
     limit: int = 50,
     cursor: Optional[str] = None,
 ) -> tuple[list[dict[str, Any]], Optional[str]]:
-    """Newest first, keyset-paginated. Org admins always pass their own org."""
+    """Newest first, keyset-paginated.
+
+    An organization's log: pass its id. The platform log: ``platform=True``
+    (optionally narrowed to the events about one organization).
+    """
     conditions = []
-    if not all_organizations:
+    if platform:
+        conditions.append(AuditEvent.organization_id.is_(None))
+        if subject_organization_id is not None:
+            conditions.append(AuditEvent.subject_organization_id == subject_organization_id)
+    else:
+        if organization_id is None:
+            raise ValueError("An organization's log needs the organization")
         conditions.append(AuditEvent.organization_id == organization_id)
     if action:
         # "user." matches every user event; an exact name matches one action.
