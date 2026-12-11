@@ -113,6 +113,8 @@ async def test_every_table_with_an_organization_column_is_protected_or_named(wor
         "organization_invitations": "accepting an invitation happens before sign-in",
         "organization_customizations": "the sign-in page shows the configured organization's branding",
         "audit_events": "platform events have no organization; revisited with the platform console",
+        "support_grants": "staff read requests and check support sessions while acting in no organization; "
+                          "every query names the organization (app.services.support.grants)",
     }
     async with AsyncSessionLocal() as db:
         tables = set((await db.execute(text(

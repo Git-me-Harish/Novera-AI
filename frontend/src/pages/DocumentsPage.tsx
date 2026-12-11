@@ -12,7 +12,9 @@ const POLL_MS = 4000;
 const PAGE_SIZE = 20;
 
 export default function DocumentsPage() {
-  const { isAdmin } = useAuth();
+  const { can } = useAuth();
+  // Administrators, and support sessions with edit access; view-only support reads.
+  const canWrite = can('documents.write');
   const [documents, setDocuments] = useState<Document[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -103,11 +105,11 @@ export default function DocumentsPage() {
         eyebrow="Knowledge"
         title="Documents"
         description={
-          isAdmin
+          canWrite
             ? 'The knowledge your organization’s answers are grounded in.'
             : 'The knowledge your answers are grounded in. Ask an administrator to add or remove documents.'
         }
-        actions={isAdmin && (
+        actions={canWrite && (
           <Button leading={<Upload className="h-4 w-4" />} onClick={() => setUploading(true)}>Upload</Button>
         )}
       />
@@ -158,11 +160,11 @@ export default function DocumentsPage() {
           <EmptyState
             icon={<FileText className="h-8 w-8" />}
             title={filtered ? 'No matching documents' : 'No documents yet'}
-            action={!filtered && isAdmin ? <Button leading={<Upload className="h-4 w-4" />} onClick={() => setUploading(true)}>Upload documents</Button> : undefined}
+            action={!filtered && canWrite ? <Button leading={<Upload className="h-4 w-4" />} onClick={() => setUploading(true)}>Upload documents</Button> : undefined}
           >
             {filtered
               ? 'Try a different search or filter.'
-              : isAdmin
+              : canWrite
                 ? 'Upload PDFs, Word, Excel or text files. Answers will cite them.'
                 : 'Once an administrator uploads documents you can ask questions about them.'}
           </EmptyState>
@@ -178,7 +180,7 @@ export default function DocumentsPage() {
             )}
             <ul className="divide-y divide-border rounded-md border border-border bg-canvas" aria-live="polite">
               {shown.map((doc) => (
-                <DocumentCard key={doc.id} document={doc} canManage={isAdmin} onDelete={setPendingDelete} />
+                <DocumentCard key={doc.id} document={doc} canManage={canWrite} onDelete={setPendingDelete} />
               ))}
             </ul>
             <Pagination
@@ -199,7 +201,7 @@ export default function DocumentsPage() {
         )}
       </div>
 
-      {uploading && isAdmin && (
+      {uploading && canWrite && (
         <UploadModal knownTypes={types} onClose={() => setUploading(false)} onSuccess={() => load(true)} />
       )}
 

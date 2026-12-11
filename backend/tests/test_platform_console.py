@@ -43,7 +43,7 @@ PLATFORM_KEYS = sorted(k for k, p in rp.ROUTE_POLICIES.items() if p.access is rp
 # from app.core.permissions, so widening a role in code fails this suite.
 EXPECTED = {
     "platform_owner": {"platform.tenants.read", "platform.tenants.manage", "platform.support.request",
-                       "platform.audit.read", "platform.roles.manage"},
+                       "platform.audit.read", "platform.roles.manage", "platform.support.break_glass"},
     "platform_operator": {"platform.tenants.read", "platform.tenants.manage"},
     "platform_support": {"platform.tenants.read", "platform.support.request"},
     "platform_auditor": {"platform.tenants.read", "platform.audit.read"},

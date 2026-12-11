@@ -9,6 +9,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Eye, ImagePlus, Redo2, RotateCcw, Trash2, Undo2, Upload } from 'lucide-react';
 import api, { errorMessage, type BrandAssetKind, type OrganizationBranding } from '../../services/api';
 import { useAppearance } from '../../contexts/AppearanceContext';
+import { useAuth } from '../../contexts/AuthContext';
 import { autoFix, contrastIssues, deriveDark, normalizeTheme, type Mode } from '../../theme/engine';
 import {
   DEFAULT_THEME, DENSITY, FONTS, PRESETS, RADIUS, loadFont, fontStack,
@@ -181,6 +182,8 @@ const ASSETS: { kind: BrandAssetKind; label: string; hint: string; accept: strin
 // ── Page ────────────────────────────────────────────────────────────────────
 
 export default function CustomizationPage() {
+  // View-only support access reads the branding but cannot save it.
+  const canChange = useAuth().can('settings.branding');
   const { refresh } = useAppearance();
   const [params, setParams] = useSearchParams();
   const section: Section = SECTIONS.includes(params.get('section') as Section) ? (params.get('section') as Section) : 'brand';
@@ -379,7 +382,7 @@ export default function CustomizationPage() {
         eyebrow="Administration"
         title="Customization"
         description="Make the workspace yours: name, logo, colours, type, shape and the sign-in page. Every change is checked for readability before it can be saved."
-        actions={draft && (
+        actions={draft && canChange && (
           <Button variant="outline" size="sm" leading={<RotateCcw className="h-4 w-4" />} onClick={resetToDefaults}>
             Reset to defaults
           </Button>
@@ -706,32 +709,38 @@ export default function CustomizationPage() {
           </div>
 
           {/* Save bar: always reachable, states what is pending and what blocks saving. */}
-          <div className="sticky bottom-0 z-20 -mx-4 border-t border-border bg-canvas px-4 py-3 sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10">
-            {saveError && <Notice tone="error" className="mb-3">{saveError}</Notice>}
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <div className="min-w-0 flex-1 basis-56" aria-live="polite">
-                {problems.length ? (
-                  <p className="text-caption text-error">
-                    {problems[0].text}.{' '}
-                    <button type="button" className="font-medium underline" onClick={() => setSection(problems[0].section)}>Review</button>
-                  </p>
-                ) : (
-                  <p className="text-caption text-ink-muted">{dirty ? 'You have unsaved changes.' : 'All changes saved.'}</p>
-                )}
-              </div>
-              <div className="flex items-center gap-1">
-                <IconButton label="Undo" disabled={!canUndo} onClick={undo}><Undo2 className="h-4 w-4" /></IconButton>
-                <IconButton label="Redo" disabled={!canRedo} onClick={redo}><Redo2 className="h-4 w-4" /></IconButton>
-              </div>
-              <div className="flex flex-1 items-center justify-end gap-2 sm:flex-none">
-                <Button variant="outline" className="xl:hidden" leading={<Eye className="h-4 w-4" />} onClick={() => setPreviewOpen(true)}>
-                  Preview
-                </Button>
-                <Button variant="ghost" disabled={!dirty || saving} onClick={discard}>Discard</Button>
-                <Button loading={saving} disabled={!dirty || problems.length > 0} onClick={save}>Save changes</Button>
+          {canChange ? (
+            <div className="sticky bottom-0 z-20 -mx-4 border-t border-border bg-canvas px-4 py-3 sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10">
+              {saveError && <Notice tone="error" className="mb-3">{saveError}</Notice>}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <div className="min-w-0 flex-1 basis-56" aria-live="polite">
+                  {problems.length ? (
+                    <p className="text-caption text-error">
+                      {problems[0].text}.{' '}
+                      <button type="button" className="font-medium underline" onClick={() => setSection(problems[0].section)}>Review</button>
+                    </p>
+                  ) : (
+                    <p className="text-caption text-ink-muted">{dirty ? 'You have unsaved changes.' : 'All changes saved.'}</p>
+                  )}
+                </div>
+                <div className="flex items-center gap-1">
+                  <IconButton label="Undo" disabled={!canUndo} onClick={undo}><Undo2 className="h-4 w-4" /></IconButton>
+                  <IconButton label="Redo" disabled={!canRedo} onClick={redo}><Redo2 className="h-4 w-4" /></IconButton>
+                </div>
+                <div className="flex flex-1 items-center justify-end gap-2 sm:flex-none">
+                  <Button variant="outline" className="xl:hidden" leading={<Eye className="h-4 w-4" />} onClick={() => setPreviewOpen(true)}>
+                    Preview
+                  </Button>
+                  <Button variant="ghost" disabled={!dirty || saving} onClick={discard}>Discard</Button>
+                  <Button loading={saving} disabled={!dirty || problems.length > 0} onClick={save}>Save changes</Button>
+                </div>
               </div>
             </div>
-          </div>
+          ) : (
+            <p className="sticky bottom-0 z-20 -mx-4 border-t border-border bg-canvas px-4 py-3 text-caption text-ink-muted sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10">
+              View-only access: you can look at every setting, but changes are not saved.
+            </p>
+          )}
 
           <Drawer open={previewOpen} onClose={() => setPreviewOpen(false)} title="Live preview" description="How your unsaved changes look." width="lg">
             {preview}

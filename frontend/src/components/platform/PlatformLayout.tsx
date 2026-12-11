@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Building2, LayoutGrid, Menu as MenuIcon, ScrollText, ShieldCheck } from 'lucide-react';
+import { Building2, LayoutGrid, LifeBuoy, Menu as MenuIcon, ScrollText, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { AccountMenu, AppFrame, NavGroup, NavItem, SidebarHeader, type NavEntry, type SidebarProps } from '../Layout';
 import { Wordmark } from '../brand/Wordmark';
@@ -12,6 +12,7 @@ const icon = 'h-[18px] w-[18px]';
 const NAV: (NavEntry & { permission: string })[] = [
   { to: '/platform', label: 'Overview', icon: <LayoutGrid className={icon} />, end: true, permission: 'platform.tenants.read' },
   { to: '/platform/organizations', label: 'Organizations', icon: <Building2 className={icon} />, permission: 'platform.tenants.read' },
+  { to: '/platform/support', label: 'Support access', icon: <LifeBuoy className={icon} />, permission: 'platform.support.request' },
   { to: '/platform/staff', label: 'Staff & roles', icon: <ShieldCheck className={icon} />, permission: 'platform.roles.manage' },
   { to: '/platform/audit', label: 'Audit log', icon: <ScrollText className={icon} />, permission: 'platform.audit.read' },
 ];

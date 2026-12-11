@@ -7,10 +7,10 @@
 import type { Page, Route } from '@playwright/test';
 import {
   AI_PROVIDERS, AI_SETTINGS, ANSWER, AUDIT, CHUNKS, CONVERSATIONS, DOCUMENTS, INVITATIONS, MEMBERS, MESSAGES,
-  SOURCES, USAGE, USERS, customization, GROUNDED,
+  ORG_ID, SOURCES, SUPPORT_PERMISSIONS, USAGE, USERS, customization, GROUNDED,
 } from './fixtures';
 import { evaluationState, handleEvaluation, type EvalMockState } from './mock-evaluation';
-import { handlePlatform, platformPermissions, platformState, type PlatformMockState } from './mock-platform';
+import { SUPPORT_TOKEN, handlePlatform, handleSupportAccess, platformPermissions, platformState, type PlatformMockState } from './mock-platform';
 
 export interface MockOptions {
   role?: 'admin' | 'member' | 'platform';
@@ -98,6 +98,25 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         return {};
       }
     };
+
+    // A support session (see mock-platform's session route) acts as the
+    // organization's "support" role with the approved level's permissions.
+    const grant = request.headers().authorization === `Bearer ${SUPPORT_TOKEN}`
+      ? state.platform.grants.find((g) => g.id === state.platform.session && g.status === 'approved') : undefined;
+    if (request.headers().authorization === `Bearer ${SUPPORT_TOKEN}`) {
+      if (!grant) return json(route, { detail: 'Support access has ended', code: 'support_session_ended' }, 403);
+      const supportUser = {
+        ...USERS.platform, role: 'support', organization_id: ORG_ID, platform_roles: platformRoles,
+        permissions: SUPPORT_PERMISSIONS[grant.level ?? 'view'],
+        support: { grant_id: grant.id, organization_name: grant.organization_name, level: grant.level, expires_at: grant.expires_at, break_glass: grant.break_glass },
+      };
+      if (key === 'GET /auth/me') return json(route, supportUser);
+      if (path.startsWith('/platform/') || path.startsWith('/chat') || path.startsWith('/auth/')) {
+        return json(route, { detail: 'A support session works only inside the organization it was granted for' }, 403);
+      }
+      const handled = handleSupportAccess(route, method, path, body, state.platform, supportUser);
+      if (handled) return handled;
+    }
 
     // ── auth ──
     if (key === 'GET /auth/me') return options.signedOut ? json(route, { detail: 'Not authenticated' }, 401) : json(route, user);
@@ -229,6 +248,12 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     if (match && method === 'DELETE') {
       state.documents = state.documents.filter((d) => d.id !== match![1]);
       return json(route, { message: 'deleted' });
+    }
+
+    // ── support access (owners decide; administrators see who is in) ──
+    if (path.startsWith('/organization/support-access')) {
+      const handled = handleSupportAccess(route, method, path, body, state.platform, user as { email: string; permissions: string[] });
+      if (handled) return handled;
     }
 
     // ── answer keys (administrators) ──

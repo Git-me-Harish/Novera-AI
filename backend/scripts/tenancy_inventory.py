@@ -116,7 +116,7 @@ TABLES = [
     "organizations", "users", "documents", "chunks", "chunk_edit_history", "conversations",
     "conversation_messages", "eval_sets", "eval_cases", "organization_invitations",
     "organization_customizations", "response_cache_entries", "audit_events", "refresh_tokens",
-    "password_reset_tokens", "email_verification_tokens", "platform_role_assignments",
+    "password_reset_tokens", "email_verification_tokens", "platform_role_assignments", "support_grants",
 ]
 
 

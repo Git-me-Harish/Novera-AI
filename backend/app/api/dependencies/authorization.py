@@ -8,12 +8,17 @@ before every route's own dependencies. It looks the matched route up in
 * the route needs a signed-in person and the token is missing or invalid;
 * the caller lacks the route's permission;
 * a tenant route is called by someone who acts in no organization;
-* a platform route is called by anyone but Novera's staff.
+* a platform route is called by anyone but Novera's staff;
+* a support session calls anything but its organization's routes and
+  ``GET /auth/me``, or its grant no longer allows it to act.
 
 The caller is resolved once into a ``Principal`` (``app.core.principal``):
 the organization the request acts in, the role held there and the
-permissions that follow, or, for staff, their platform roles. Handlers read
-it with ``get_principal``.
+permissions that follow, or, for staff, their platform roles. A support
+session (a support token from ``POST /platform/support-grants/{id}/session``)
+resolves to the organization of its grant with the grant's permissions only,
+and the grant is re-checked on every request (``app.services.support``).
+Handlers read the principal with ``get_principal``.
 
 Once admitted, the request's database session is bound to that
 organization, so row-level security (``app.db.row_security``) shows it only
@@ -25,6 +30,7 @@ from the signed-in account.
 from __future__ import annotations
 
 from uuid import UUID
+from typing import Any
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.routing import APIRoute
@@ -35,12 +41,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api import route_policy as rp
 from app.api.dependencies.auth import _credentials_error, get_current_user, security_optional
 from app.core.principal import Principal
+from app.core.security import TokenType, decode_token
 from app.db.row_security import bind_organization
 from app.db.session import get_db
 from app.models.user import User
 from app.services.auth import principals
+from app.services.support import grants
 
 NEEDS_ORGANIZATION = {rp.Access.TENANT, rp.Access.DEVELOPMENT}
+# Besides its organization's routes, a support session may only ask who it is.
+SUPPORT_ACCOUNT_ROUTES = frozenset({rp.route_key("GET", f"{rp.V1}/auth/me")})
+SUPPORT_SESSION_ENDED = "support_session_ended"
 
 
 def _forbidden(detail: str) -> HTTPException:
@@ -82,6 +93,36 @@ async def admit(request: Request, user: User, db: AsyncSession) -> Principal:
     return principal
 
 
+def _support_route_allowed(request: Request) -> bool:
+    policy = _policy(request)
+    if policy is None or policy.access is rp.Access.TENANT:
+        return True
+    route = request.scope.get("route")
+    return rp.route_key(request.method, route.path_format) in SUPPORT_ACCOUNT_ROUTES
+
+
+async def admit_support(request: Request, payload: dict[str, Any], db: AsyncSession) -> Principal:
+    """Admit a support session: its grant must still allow it, and only inside its organization."""
+    try:
+        user_id, grant_id = UUID(str(payload.get("sub"))), UUID(str(payload.get("grant")))
+    except ValueError:
+        raise _credentials_error()
+    user = await db.get(User, user_id)
+    if user is None:
+        raise _credentials_error()
+    try:
+        principal = await grants.resolve(db, user, grant_id, payload.get("organization_id"))
+    except grants.SessionEnded as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail={"code": SUPPORT_SESSION_ENDED, "message": str(exc)})
+    if not _support_route_allowed(request):
+        raise _forbidden("A support session works only inside the organization it was granted for")
+    check_route_policy(request, principal)
+    request.state.principal = principal
+    await bind_organization(db, principal.organization_id)
+    return principal
+
+
 async def enforce_route_policy(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(security_optional),
@@ -92,6 +133,10 @@ async def enforce_route_policy(
         return
     if credentials is None:
         raise _credentials_error()
+    payload = decode_token(credentials.credentials)
+    if payload is not None and payload.get("type") == TokenType.SUPPORT:
+        await admit_support(request, payload, db)
+        return
     user = await get_current_user(request, credentials, db)
     await admit(request, user, db)
 
@@ -103,4 +148,4 @@ def tenant_of(principal: Principal) -> UUID:
     return principal.organization_id
 
 
-__all__ = ["admit", "check_route_policy", "enforce_route_policy", "tenant_of"]
+__all__ = ["SUPPORT_SESSION_ENDED", "admit", "admit_support", "check_route_policy", "enforce_route_policy", "tenant_of"]

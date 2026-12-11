@@ -35,6 +35,7 @@ from app.models.document import Chunk, Document
 from app.models.evaluation import EvalCase, EvalSet
 from app.models.organization import Organization
 from app.models.platform import PlatformRoleAssignment
+from app.models.support import SupportGrant
 from app.models.tenancy import OrganizationInvitation
 from app.models.user import User
 
@@ -147,16 +148,19 @@ def _tenant(name: str, tag: str, axis: int, files: Path, *, active: bool = True)
                                         email=f"invitee-{tag}@{domain}", role="user",
                                         token_hash=uuid4().hex + uuid4().hex, invited_by=owner.id,
                                         expires_at=datetime.now(timezone.utc) + timedelta(days=7))
+    grant = SupportGrant(id=uuid4(), organization_id=org.id, requested_by_email=f"support-{tag}@novera.test",
+                         reason="Help with a failing upload", requested_level="view",
+                         requested_hours=4, status="pending")
     tenant = Tenant(name=name, org=org, owner=owner, member=member, document=document, chunk=chunk,
                     conversation=conversation, eval_set=eval_set, case=case, invitation=invitation,
                     marker=marker, email_domain=domain, axis=axis)
     tenant.ids = {
         "organization_id": org.id, "document_id": document.id, "chunk_id": chunk.id,
         "conversation_id": conversation.id, "set_id": eval_set.id, "case_id": case.id,
-        "invitation_id": invitation.id, "user_id": member.id,
+        "invitation_id": invitation.id, "user_id": member.id, "grant_id": grant.id,
     }
     # Insert order follows the foreign keys.
-    rows = [[org], [owner, member], [document, eval_set, conversation, invitation],
+    rows = [[org], [owner, member], [document, eval_set, conversation, invitation, grant],
             [chunk, case, *messages]]
     return tenant, rows
 
@@ -225,6 +229,7 @@ _OWNED = {
     "organization_customizations": "organization_id = :org",
     "response_cache_entries": "organization_id = :org",
     "audit_events": "organization_id = :org",
+    "support_grants": "organization_id = :org",
     "refresh_tokens": "user_id IN (SELECT id FROM users WHERE organization_id = :org)",
     "password_reset_tokens": "user_id IN (SELECT id FROM users WHERE organization_id = :org)",
 }

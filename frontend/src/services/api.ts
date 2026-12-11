@@ -7,6 +7,8 @@ const REFRESH_TOKEN_KEY = 'refresh_token';
 
 /** Fired when the session cannot be refreshed; AuthContext listens and signs out. */
 export const AUTH_EXPIRED_EVENT = 'novera:auth-expired';
+/** Fired when a support session can no longer act (revoked, expired, suspended). */
+export const SUPPORT_ENDED_EVENT = 'novera:support-ended';
 
 /* ── Chat history ─────────────────────────────────────────────────────────── */
 
@@ -452,13 +454,84 @@ export const apiClient: AxiosInstance = axios.create({
 });
 const client = apiClient;
 
-client.interceptors.request.use((config) => {
-  const token = localStorage.getItem(ACCESS_TOKEN_KEY);
+/* ── Support sessions ─────────────────────────────────────────────────────────
+ * A member of Novera's staff working inside an organization under a support
+ * grant. The support token is kept per browser tab (sessionStorage), apart
+ * from the staff sign-in: the organization's requests carry it, the console's
+ * and sign-in requests keep the staff token. The server re-checks the grant
+ * on every request.
+ */
+const SUPPORT_SESSION_KEY = 'novera:support-session';
+
+export interface SupportSession {
+  token: string;
+  expires_at: string;
+  grant_id: string;
+  organization_name: string | null;
+}
+
+export function getSupportSession(): SupportSession | null {
+  try {
+    const raw = sessionStorage.getItem(SUPPORT_SESSION_KEY);
+    return raw ? (JSON.parse(raw) as SupportSession) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setSupportSession(session: SupportSession): void {
+  sessionStorage.setItem(SUPPORT_SESSION_KEY, JSON.stringify(session));
+}
+
+export function clearSupportSession(): void {
+  sessionStorage.removeItem(SUPPORT_SESSION_KEY);
+}
+
+/** Requests a support session makes as itself: the organization's routes and "who am I". */
+const actsAsSupport = (url: string | undefined) =>
+  !url?.startsWith('/platform') && (!url?.startsWith('/auth/') || url === '/auth/me');
+
+type TrackedRequest = InternalAxiosRequestConfig & { _retried?: boolean; _support?: boolean };
+
+client.interceptors.request.use((config: TrackedRequest) => {
+  const support = getSupportSession();
+  config._support = Boolean(support) && actsAsSupport(config.url);
+  const token = config._support ? support!.token : localStorage.getItem(ACCESS_TOKEN_KEY);
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
 });
+
+let supportRenewal: Promise<string | null> | null = null;
+
+/** A fresh support token for the same grant (single-flight); null once the grant has ended. */
+function renewSupportSession(): Promise<string | null> {
+  if (!supportRenewal) {
+    supportRenewal = (async () => {
+      const current = getSupportSession();
+      if (!current) return null;
+      try {
+        const res = await client.post<{ access_token: string; expires_at: string }>(
+          `/platform/support-grants/${current.grant_id}/session`,
+        );
+        setSupportSession({ ...current, token: res.data.access_token, expires_at: res.data.expires_at });
+        return res.data.access_token;
+      } catch {
+        return null;
+      } finally {
+        supportRenewal = null;
+      }
+    })();
+  }
+  return supportRenewal;
+}
+
+/** Leave the support session; the app returns to the staff member's own account. */
+export function endSupportSession(message?: string): void {
+  clearSupportSession();
+  window.dispatchEvent(new CustomEvent(SUPPORT_ENDED_EVENT, { detail: message }));
+}
 
 let refreshInFlight: Promise<string | null> | null = null;
 
@@ -498,6 +571,7 @@ export function clearSession(): void {
   // Only our own keys: other preferences in localStorage must survive sign-out.
   localStorage.removeItem(ACCESS_TOKEN_KEY);
   localStorage.removeItem(REFRESH_TOKEN_KEY);
+  clearSupportSession();
 }
 
 const NO_REFRESH_PATHS = ['/auth/login', '/auth/refresh', '/auth/register', '/auth/logout'];
@@ -505,7 +579,20 @@ const NO_REFRESH_PATHS = ['/auth/login', '/auth/refresh', '/auth/register', '/au
 client.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
-    const original = error.config as (InternalAxiosRequestConfig & { _retried?: boolean }) | undefined;
+    const original = error.config as TrackedRequest | undefined;
+    if (original?._support) {
+      const data = error.response?.data as { code?: string; detail?: string } | undefined;
+      if (error.response?.status === 401 && !original._retried) {
+        // The support token ran out: renew it while the grant lasts.
+        original._retried = true;
+        const token = await renewSupportSession();
+        if (token) return client(original);
+        endSupportSession('Support access has ended.');
+      } else if (error.response?.status === 403 && data?.code === 'support_session_ended') {
+        endSupportSession(data.detail);
+      }
+      return Promise.reject(error);
+    }
     const isAuthCall = NO_REFRESH_PATHS.some((p) => original?.url?.startsWith(p));
     if (error.response?.status === 401 && original && !original._retried && !isAuthCall) {
       original._retried = true;

@@ -7,16 +7,18 @@ import platformApi, { type PlatformOrganizationDetail } from '../../services/pla
 import { useAuth } from '../../contexts/AuthContext';
 import AuditTrail, { type AuditCategory, type AuditLoader } from '../../components/audit/AuditTrail';
 import OrganizationOwners from '../../components/platform/OrganizationOwners';
+import OrganizationSupport from '../../components/platform/OrganizationSupport';
 import { DetailsPanel, RateLimitsPanel, UsagePanel } from '../../components/platform/OrganizationSettings';
 import { Badge, Button, EmptyState, Field, Input, Modal, Notice, PageHeader, Skeleton, Tabs, Textarea } from '../../ui';
 import { toast } from '../../utils/toast';
 
-type View = 'overview' | 'owners' | 'activity';
+type View = 'overview' | 'owners' | 'support' | 'activity';
 
 const ACTIVITY: AuditCategory[] = [
   { value: '', label: 'All activity' },
   { value: 'organization.', label: 'Organization' },
   { value: 'invitation.', label: 'Invitations' },
+  { value: 'support.', label: 'Support access' },
 ];
 
 export default function OrganizationDetailPage() {
@@ -106,6 +108,7 @@ export default function OrganizationDetailPage() {
   const tabs = [
     { id: 'overview' as const, label: 'Overview' },
     { id: 'owners' as const, label: 'Owners', count: organization.owners.length },
+    { id: 'support' as const, label: 'Support' },
     ...(canAudit ? [{ id: 'activity' as const, label: 'Activity' }] : []),
   ];
 
@@ -155,6 +158,7 @@ export default function OrganizationDetailPage() {
           </div>
         )}
         {view === 'owners' && <OrganizationOwners organization={organization} canManage={canManage} onChanged={load} />}
+        {view === 'support' && <OrganizationSupport organization={organization} />}
         {view === 'activity' && canAudit && (
           <AuditTrail
             load={loadActivity}

@@ -14,6 +14,7 @@ from app.api.endpoints import (
     ai_settings,
     conversations,
     tenant_admin,
+    support_access,
 )
 
 __all__ = [
@@ -29,4 +30,5 @@ __all__ = [
     'ai_settings',
     'conversations',
     'tenant_admin',
+    'support_access',
 ]

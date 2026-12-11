@@ -27,12 +27,28 @@ async def resolve(db: AsyncSession, user: User) -> Principal:
 
 
 def account_view(principal: Principal) -> dict[str, Any]:
-    """The signed-in account as the app sees it, with what it may do."""
-    return {
+    """The signed-in account as the app sees it: where it acts, as what, and what it may do.
+
+    In a support session that is the granted organization under the
+    ``support`` role, with the grant described in ``support``.
+    """
+    view = {
         **principal.account.to_dict(),
+        "role": principal.role,
+        "organization_id": str(principal.organization_id) if principal.organization_id else None,
         "permissions": sorted(principal.permissions),
         "platform_roles": sorted(principal.platform_roles),
+        "support": None,
     }
+    if principal.support is not None:
+        view["support"] = {
+            "grant_id": str(principal.support.grant_id),
+            "organization_name": principal.support.organization_name,
+            "level": principal.support.level,
+            "expires_at": principal.support.expires_at.isoformat(),
+            "break_glass": principal.support.break_glass,
+        }
+    return view
 
 
 __all__ = ["account_view", "resolve"]

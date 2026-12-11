@@ -26,7 +26,10 @@ function Avatar({ member }: { member: AdminUser }) {
 }
 
 export default function UserManagement() {
-  const { user } = useAuth();
+  const { user, can } = useAuth();
+  // Administrators manage and invite; a support session only reads the list.
+  const canManageMembers = can('members.manage');
+  const canInvite = can('members.invite');
   const [view, setView] = useState<View>('members');
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
@@ -142,12 +145,12 @@ export default function UserManagement() {
         eyebrow="Administration"
         title="Members"
         description="Who can use your organization’s knowledge, and what they can change."
-        actions={
+        actions={(canManageMembers || canInvite) && (
           <>
-            <Button variant="outline" onClick={() => setCreating(true)}>Add directly</Button>
-            <Button leading={<UserPlus className="h-4 w-4" />} onClick={() => setView('invitations')}>Invite</Button>
+            {canManageMembers && <Button variant="outline" onClick={() => setCreating(true)}>Add directly</Button>}
+            {canInvite && <Button leading={<UserPlus className="h-4 w-4" />} onClick={() => setView('invitations')}>Invite</Button>}
           </>
-        }
+        )}
       />
 
       <div className="mt-8">
@@ -157,12 +160,12 @@ export default function UserManagement() {
           onChange={setView}
           items={[
             { id: 'members', label: 'Members', count: total || undefined },
-            { id: 'invitations', label: 'Invitations', count: pendingInvites },
+            ...(canInvite ? [{ id: 'invitations' as const, label: 'Invitations', count: pendingInvites }] : []),
           ]}
         />
       </div>
 
-      {view === 'invitations' ? (
+      {view === 'invitations' && canInvite ? (
         <div className="mt-6"><InvitationsPanel onChanged={() => { refreshInviteCount(); load(); }} /></div>
       ) : (
         <>
@@ -194,7 +197,7 @@ export default function UserManagement() {
               <Notice tone="error" action={<Button size="sm" variant="outline" onClick={load}>Try again</Button>}>{error}</Notice>
             ) : members.length === 0 ? (
               <EmptyState icon={<Users className="h-8 w-8" />} title={filtered ? 'No matching members' : 'No members yet'}
-                action={!filtered ? <Button onClick={() => setView('invitations')}>Invite someone</Button> : undefined}>
+                action={!filtered && canInvite ? <Button onClick={() => setView('invitations')}>Invite someone</Button> : undefined}>
                 {filtered ? 'Try another search or filter.' : 'Invite people to start asking questions.'}
               </EmptyState>
             ) : (
@@ -217,15 +220,17 @@ export default function UserManagement() {
                         {!m.is_verified && <Badge tone="warning">Unverified</Badge>}
                         <Badge tone={m.role === 'user' ? 'neutral' : 'info'}>{ROLE_LABEL[m.role] ?? m.role}</Badge>
                       </div>
-                      <Menu
-                        label={`Actions for ${m.email}`}
-                        items={menuFor(m)}
-                        trigger={(props) => (
-                          <IconButton {...props} label={`Actions for ${m.email}`}>
-                            <MoreHorizontal className="h-5 w-5" />
-                          </IconButton>
-                        )}
-                      />
+                      {canManageMembers && (
+                        <Menu
+                          label={`Actions for ${m.email}`}
+                          items={menuFor(m)}
+                          trigger={(props) => (
+                            <IconButton {...props} label={`Actions for ${m.email}`}>
+                              <MoreHorizontal className="h-5 w-5" />
+                            </IconButton>
+                          )}
+                        />
+                      )}
                     </li>
                   ))}
                 </ul>

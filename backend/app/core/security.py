@@ -20,6 +20,10 @@ pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 class TokenType(str, Enum):
     ACCESS = "access"
     REFRESH = "refresh"
+    # A staff member's session inside one organization under a support grant.
+    # Accepted only by the central access check, which re-checks the grant
+    # on every request; never by sign-in, refresh or account routes.
+    SUPPORT = "support"
 
 
 # Compiled once — cheap and thread-safe
@@ -97,6 +101,15 @@ def create_refresh_token(
     return jwt.encode(to_encode, secret, algorithm=settings.algorithm)
 
 
+def create_support_token(*, user_id: str, grant_id: str, organization_id: str, expires_at: datetime) -> str:
+    """A support-session token: the staff member, the grant, and the organization it acts in."""
+    return jwt.encode(
+        {"sub": user_id, "grant": grant_id, "organization_id": organization_id,
+         "exp": expires_at, "type": TokenType.SUPPORT},
+        _require_secret_key(), algorithm=settings.algorithm,
+    )
+
+
 def decode_token(token: str) -> Optional[Dict[str, Any]]:
     """
     Decode and verify a JWT token.
@@ -163,6 +176,7 @@ __all__ = [
     "get_password_hash",
     "create_access_token",
     "create_refresh_token",
+    "create_support_token",
     "decode_token",
     "validate_password_strength",
     "validate_email",

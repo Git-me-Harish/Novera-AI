@@ -5,6 +5,11 @@ only through platform roles. Staff see organizations, who runs them, their
 limits and counts; never documents, chunks, conversations, prompts or keys.
 Everything they change is recorded in the platform audit log and, when it
 concerns an organization, in that organization's own log too.
+
+To work inside an organization, a member of staff asks for support access;
+an owner of that organization approves it, and the staff member then opens
+support sessions (``app.services.support``). Platform owners alone may open
+emergency, view-only, break-glass access without approval.
 """
 from __future__ import annotations
 
@@ -27,6 +32,7 @@ from app.models.tenancy import OrganizationInvitation
 from app.models.user import User
 from app.services.platform import organizations as orgs
 from app.services.platform import staff
+from app.services.support import grants
 from app.services.tenancy import audit, invitations, lifecycle, quotas
 from app.services.tenancy.audit import Action
 from app.services.tenancy.limits import OrgLimitOverrides, effective_limits, invalidate as invalidate_limits
@@ -37,6 +43,8 @@ READ = require_platform("platform.tenants.read")
 MANAGE = require_platform("platform.tenants.manage")
 AUDIT = require_platform("platform.audit.read")
 ROLES = require_platform("platform.roles.manage")
+SUPPORT = require_platform("platform.support.request")
+BREAK_GLASS = require_platform("platform.support.break_glass")
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────
@@ -499,6 +507,121 @@ async def platform_audit_log(
     except ValueError:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid cursor")
     return {"items": items, "next_cursor": next_cursor}
+
+
+# ── support access ──────────────────────────────────────────────────────────
+
+class SupportRequestBody(BaseModel):
+    reason: str = Field(..., min_length=grants.REASON_MIN, max_length=1000)
+    level: str = Field("view", pattern="^(view|edit)$")
+    hours: int = Field(4, ge=1, le=720)
+
+
+class BreakGlassBody(BaseModel):
+    reason: str = Field(..., min_length=grants.BREAK_GLASS_REASON_MIN, max_length=1000)
+
+
+def _support_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, grants.GrantNotFound):
+        return HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
+    return HTTPException(status.HTTP_409_CONFLICT, str(exc))
+
+
+@router.get("/organizations/{organization_id}/support-grants")
+async def list_organization_support_grants(
+    organization_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(READ),
+):
+    """Who asked for or had support access to this organization: metadata only."""
+    org = await _organization(db, organization_id)
+    return {"items": [grants.grant_dict(g, org.display_name) for g in await grants.list_for_organization(db, org.id)]}
+
+
+@router.post("/organizations/{organization_id}/support-requests", status_code=status.HTTP_201_CREATED)
+async def request_support_access(
+    organization_id: UUID,
+    body: SupportRequestBody,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(SUPPORT),
+):
+    """Ask the organization's owners for support access. Nothing is shared until one approves."""
+    try:
+        grant, org = await grants.request_access(db, actor=principal, organization_id=organization_id,
+                                                 reason=body.reason, level=body.level, hours=body.hours,
+                                                 request=request)
+    except (grants.SupportError, grants.GrantNotFound) as exc:
+        await db.rollback()
+        raise _support_error(exc)
+    owners = await grants.owner_emails(db, org.id)
+    await db.commit()
+    emailed = await grants.email_owners_about_request(owners, grant, org.display_name)
+    return {**grants.grant_dict(grant, org.display_name), "owners_notified": len(owners), "email_sent": emailed}
+
+
+@router.post("/organizations/{organization_id}/break-glass", status_code=status.HTTP_201_CREATED)
+async def open_break_glass(
+    organization_id: UUID,
+    body: BreakGlassBody,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(BREAK_GLASS),
+):
+    """Emergency view-only access without approval; every owner is told at once."""
+    try:
+        grant, org = await grants.break_glass(db, actor=principal, organization_id=organization_id,
+                                              reason=body.reason, request=request)
+    except (grants.SupportError, grants.GrantNotFound) as exc:
+        await db.rollback()
+        raise _support_error(exc)
+    owners = await grants.owner_emails(db, org.id)
+    await db.commit()
+    emailed = await grants.email_owners_about_break_glass(owners, grant, org.display_name)
+    return {**grants.grant_dict(grant, org.display_name), "owners_notified": len(owners), "email_sent": emailed}
+
+
+@router.get("/support-grants")
+async def list_my_support_grants(db: AsyncSession = Depends(get_db), principal: Principal = Depends(SUPPORT)):
+    """The signed-in staff member's own requests and grants, newest first."""
+    return {"items": [grants.grant_dict(g, name) for g, name in await grants.list_for_staff(db, principal.id)]}
+
+
+@router.post("/support-grants/{grant_id}/session")
+async def start_support_session(
+    grant_id: UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(SUPPORT),
+):
+    """A short-lived token for working inside the organization. Renewed the same way until the grant ends."""
+    try:
+        token, expires_at, grant, org = await grants.start_session(db, actor=principal, grant_id=grant_id,
+                                                                   request=request)
+    except (grants.SupportError, grants.GrantNotFound) as exc:
+        await db.rollback()
+        raise _support_error(exc)
+    await db.commit()
+    return {"access_token": token, "token_type": "bearer", "expires_at": expires_at.isoformat(),
+            "grant": grants.grant_dict(grant, org.display_name)}
+
+
+@router.post("/support-grants/{grant_id}/cancel")
+async def cancel_support_grant(
+    grant_id: UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(SUPPORT),
+):
+    """Withdraw a request, or give up access before it expires."""
+    try:
+        grant = await grants.cancel(db, actor=principal, grant_id=grant_id, request=request)
+    except (grants.SupportError, grants.GrantNotFound) as exc:
+        await db.rollback()
+        raise _support_error(exc)
+    org = await _organization(db, grant.organization_id)
+    await db.commit()
+    return grants.grant_dict(grant, org.display_name)
 
 
 # ── staff and platform roles ────────────────────────────────────────────────

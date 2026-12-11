@@ -6,6 +6,7 @@
  * conversations or settings; nothing here returns customer content.
  */
 import { apiClient as client, type AuditEvent, type QuotaEntry } from './api';
+import type { SupportGrant, SupportLevel } from './support';
 
 export type PlatformRole = 'platform_owner' | 'platform_operator' | 'platform_support' | 'platform_auditor';
 export const PLATFORM_ROLES: PlatformRole[] = ['platform_owner', 'platform_operator', 'platform_support', 'platform_auditor'];
@@ -18,9 +19,9 @@ export const PLATFORM_ROLE_LABEL: Record<PlatformRole, string> = {
 };
 
 export const PLATFORM_ROLE_HINT: Record<PlatformRole, string> = {
-  platform_owner: 'Everything, including who holds which platform role.',
+  platform_owner: 'Everything, including who holds which platform role and emergency access.',
   platform_operator: 'Creates, suspends, limits and deletes organizations.',
-  platform_support: 'Sees organizations and asks them for support access.',
+  platform_support: 'Sees organizations and asks their owners for support access.',
   platform_auditor: 'Reads the platform audit log.',
 };
 
@@ -121,6 +122,17 @@ export type OrganizationUpdate = Partial<Pick<OrganizationInput,
 
 const base = (id: string) => `/platform/organizations/${id}`;
 
+export interface SentSupportRequest extends SupportGrant {
+  owners_notified: number;
+  email_sent: boolean;
+}
+
+export interface SupportSessionStart {
+  access_token: string;
+  expires_at: string;
+  grant: SupportGrant;
+}
+
 export const platformApi = {
   async overview(): Promise<PlatformTotals> {
     return (await client.get<{ totals: PlatformTotals }>('/platform/overview')).data.totals;
@@ -201,6 +213,30 @@ export const platformApi = {
     cursor?: string | null;
   } = {}): Promise<{ items: AuditEvent[]; next_cursor: string | null }> {
     return (await client.get('/platform/audit-log', { params: { ...params, cursor: params.cursor || undefined } })).data;
+  },
+
+  async listOrganizationSupportGrants(id: string): Promise<SupportGrant[]> {
+    return (await client.get<{ items: SupportGrant[] }>(`${base(id)}/support-grants`)).data.items;
+  },
+
+  async requestSupport(id: string, input: { reason: string; level: SupportLevel; hours: number }): Promise<SentSupportRequest> {
+    return (await client.post<SentSupportRequest>(`${base(id)}/support-requests`, input)).data;
+  },
+
+  async breakGlass(id: string, reason: string): Promise<SentSupportRequest> {
+    return (await client.post<SentSupportRequest>(`${base(id)}/break-glass`, { reason })).data;
+  },
+
+  async mySupportGrants(): Promise<SupportGrant[]> {
+    return (await client.get<{ items: SupportGrant[] }>('/platform/support-grants')).data.items;
+  },
+
+  async startSupportSession(grantId: string): Promise<SupportSessionStart> {
+    return (await client.post<SupportSessionStart>(`/platform/support-grants/${grantId}/session`)).data;
+  },
+
+  async cancelSupportGrant(grantId: string): Promise<SupportGrant> {
+    return (await client.post<SupportGrant>(`/platform/support-grants/${grantId}/cancel`)).data;
   },
 
   async listStaff(): Promise<StaffMember[]> {

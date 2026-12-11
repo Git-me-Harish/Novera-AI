@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { Activity, Bot, ChevronsLeft, ChevronsRight, ClipboardCheck, FileText, History, LayoutGrid, LogOut, Menu as MenuIcon, MessageSquare, Monitor, Moon, Palette, Pin, Plus, ScrollText, Search, Sun, User, Users, X } from 'lucide-react';
+import { Activity, Bot, ChevronsLeft, ChevronsRight, ClipboardCheck, FileText, History, LayoutGrid, LifeBuoy, LogOut, Menu as MenuIcon, MessageSquare, Monitor, Moon, Palette, Pin, Plus, ScrollText, Search, Sun, User, Users, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useAppearance, type ModePreference } from '../contexts/AppearanceContext';
 import { useConversation } from '../contexts/ConversationContext';
 import { Wordmark } from './brand/Wordmark';
 import CommandPalette from './common/CommandPalette';
+import SupportBanner from './support/SupportBanner';
 import { useCommandPalette } from '../hooks/useCommandPalette';
 import { Avatar, IconButton, Menu, MonoLabel, cn, type MenuItem } from '../ui';
 
@@ -14,24 +15,25 @@ export interface NavEntry {
   label: string;
   icon: ReactNode;
   end?: boolean;
-  /** Administrators only (members use chat and their own history). */
-  adminOnly?: boolean;
+  /** Shown only to people holding this permission (the server checks it on every request too). */
+  permission?: string;
 }
 
 const WORKSPACE_NAV: NavEntry[] = [
-  { to: '/chat', label: 'Chat', icon: <MessageSquare className="h-[18px] w-[18px]" /> },
-  { to: '/conversations', label: 'Conversations', icon: <History className="h-[18px] w-[18px]" /> },
-  { to: '/documents', label: 'Documents', icon: <FileText className="h-[18px] w-[18px]" />, adminOnly: true },
+  { to: '/chat', label: 'Chat', icon: <MessageSquare className="h-[18px] w-[18px]" />, permission: 'chat.use' },
+  { to: '/conversations', label: 'Conversations', icon: <History className="h-[18px] w-[18px]" />, permission: 'conversations.own' },
+  { to: '/documents', label: 'Documents', icon: <FileText className="h-[18px] w-[18px]" />, permission: 'documents.read' },
 ];
 
 const ADMIN_NAV: NavEntry[] = [
-  { to: '/admin', label: 'Overview', icon: <LayoutGrid className="h-[18px] w-[18px]" />, end: true },
-  { to: '/admin/members', label: 'Members', icon: <Users className="h-[18px] w-[18px]" /> },
-  { to: '/admin/usage', label: 'Usage & limits', icon: <Activity className="h-[18px] w-[18px]" /> },
-  { to: '/admin/audit', label: 'Audit log', icon: <ScrollText className="h-[18px] w-[18px]" /> },
-  { to: '/admin/ai', label: 'AI models', icon: <Bot className="h-[18px] w-[18px]" /> },
-  { to: '/admin/evaluation', label: 'Answer quality', icon: <ClipboardCheck className="h-[18px] w-[18px]" /> },
-  { to: '/admin/customization', label: 'Customization', icon: <Palette className="h-[18px] w-[18px]" /> },
+  { to: '/admin', label: 'Overview', icon: <LayoutGrid className="h-[18px] w-[18px]" />, end: true, permission: 'usage.read' },
+  { to: '/admin/members', label: 'Members', icon: <Users className="h-[18px] w-[18px]" />, permission: 'members.read' },
+  { to: '/admin/usage', label: 'Usage & limits', icon: <Activity className="h-[18px] w-[18px]" />, permission: 'usage.read' },
+  { to: '/admin/audit', label: 'Audit log', icon: <ScrollText className="h-[18px] w-[18px]" />, permission: 'audit.read' },
+  { to: '/admin/ai', label: 'AI models', icon: <Bot className="h-[18px] w-[18px]" />, permission: 'settings.ai.read' },
+  { to: '/admin/evaluation', label: 'Answer quality', icon: <ClipboardCheck className="h-[18px] w-[18px]" />, permission: 'evaluation.read' },
+  { to: '/admin/customization', label: 'Customization', icon: <Palette className="h-[18px] w-[18px]" />, permission: 'settings.branding.read' },
+  { to: '/admin/support', label: 'Support access', icon: <LifeBuoy className="h-[18px] w-[18px]" />, permission: 'support.approve' },
 ];
 
 const COLLAPSE_KEY = 'novera:sidebar-collapsed';
@@ -49,12 +51,14 @@ export interface SidebarProps {
  * to icons). Below that: a slim top bar and a slide-in navigation drawer.
  * The organization workspace and the platform console share it.
  */
-export function AppFrame({ sidebar, topBar, children, extra }: {
+export function AppFrame({ sidebar, topBar, children, extra, banner }: {
   sidebar: (props: SidebarProps) => ReactNode;
   topBar: (openMenu: () => void) => ReactNode;
   children: ReactNode;
   /** Rendered once beside the frame (dialogs such as the command palette). */
   extra?: ReactNode;
+  /** A strip above the content on every page (support access notices). */
+  banner?: ReactNode;
 }) {
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -118,6 +122,7 @@ export function AppFrame({ sidebar, topBar, children, extra }: {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
+        {banner}
         {topBar(() => setDrawerOpen(true))}
         <main id="main" tabIndex={0} aria-label="Content" className="min-h-0 flex-1 overflow-y-auto focus:outline-none">
           {children}
@@ -132,6 +137,8 @@ export function AppFrame({ sidebar, topBar, children, extra }: {
 /** The organization workspace: chat, conversations and, for administrators, administration. */
 export default function Layout({ children }: { children: ReactNode }) {
   const palette = useCommandPalette();
+  // Search and the command palette cover conversations: people of the organization only.
+  const hasChat = useAuth().can('chat.use');
   return (
     <AppFrame
       sidebar={({ collapsed, onToggleCollapsed, onClose }) => (
@@ -143,7 +150,8 @@ export default function Layout({ children }: { children: ReactNode }) {
         />
       )}
       topBar={(openMenu) => <TopBar onOpenMenu={openMenu} onSearch={palette.open} />}
-      extra={<CommandPalette isOpen={palette.isOpen} onClose={palette.close} />}
+      extra={hasChat && <CommandPalette isOpen={palette.isOpen} onClose={palette.close} />}
+      banner={<SupportBanner />}
     >
       {children}
     </AppFrame>
@@ -152,20 +160,25 @@ export default function Layout({ children }: { children: ReactNode }) {
 
 function TopBar({ onOpenMenu, onSearch }: { onOpenMenu: () => void; onSearch: () => void }) {
   const navigate = useNavigate();
+  const hasChat = useAuth().can('chat.use');
   return (
     <header className="flex h-14 shrink-0 items-center gap-1 border-b border-border bg-canvas px-2 lg:hidden">
       <IconButton label="Open navigation" onClick={onOpenMenu}>
         <MenuIcon className="h-5 w-5" />
       </IconButton>
-      <Link to="/chat" className="ml-1 flex min-w-0 flex-1 items-center hover:no-underline">
+      <Link to={hasChat ? '/chat' : '/admin'} className="ml-1 flex min-w-0 flex-1 items-center hover:no-underline">
         <Wordmark size="sm" />
       </Link>
-      <IconButton label="Search" onClick={onSearch}>
-        <Search className="h-5 w-5" />
-      </IconButton>
-      <IconButton label="New chat" onClick={() => navigate('/chat')}>
-        <Plus className="h-5 w-5" />
-      </IconButton>
+      {hasChat && (
+        <>
+          <IconButton label="Search" onClick={onSearch}>
+            <Search className="h-5 w-5" />
+          </IconButton>
+          <IconButton label="New chat" onClick={() => navigate('/chat')}>
+            <Plus className="h-5 w-5" />
+          </IconButton>
+        </>
+      )}
     </header>
   );
 }
@@ -196,17 +209,21 @@ export function SidebarHeader({ collapsed, onToggleCollapsed, onClose, home, cap
 }
 
 function Sidebar({ collapsed, onToggleCollapsed, onClose, onSearch }: SidebarProps & { onSearch: () => void }) {
-  const { isAdmin } = useAuth();
+  const { can } = useAuth();
   const navigate = useNavigate();
   const { recent, currentConversationId } = useConversation();
+  const hasChat = can('chat.use');
+  const allowed = (entry: NavEntry) => !entry.permission || can(entry.permission);
+  const workspace = WORKSPACE_NAV.filter(allowed);
+  const administration = ADMIN_NAV.filter(allowed);
   const pinned = recent.filter((c) => c.is_pinned);
   const latest = recent.filter((c) => !c.is_pinned).slice(0, 12);
 
   return (
     <>
-      <SidebarHeader collapsed={collapsed} onToggleCollapsed={onToggleCollapsed} onClose={onClose} home="/chat" />
+      <SidebarHeader collapsed={collapsed} onToggleCollapsed={onToggleCollapsed} onClose={onClose} home={hasChat ? '/chat' : '/admin'} />
 
-      <div className={cn('flex shrink-0 flex-col gap-2', collapsed ? 'items-center px-3 pb-3' : 'px-4 pb-4')}>
+      {hasChat && <div className={cn('flex shrink-0 flex-col gap-2', collapsed ? 'items-center px-3 pb-3' : 'px-4 pb-4')}>
         {collapsed ? (
           <>
             <IconButton label="New chat" tone="primary" onClick={() => navigate('/chat')}><Plus className="h-5 w-5" /></IconButton>
@@ -232,12 +249,14 @@ function Sidebar({ collapsed, onToggleCollapsed, onClose, onSearch }: SidebarPro
             </button>
           </>
         )}
-      </div>
+      </div>}
 
       <nav className={cn('min-h-0 flex-1 overflow-y-auto pb-4', collapsed ? 'px-3' : 'px-3')} aria-label="Sections">
-        <NavGroup label="Workspace" collapsed={collapsed}>
-          {WORKSPACE_NAV.filter((entry) => isAdmin || !entry.adminOnly).map((entry) => <NavItem key={entry.to} entry={entry} collapsed={collapsed} />)}
-        </NavGroup>
+        {workspace.length > 0 && (
+          <NavGroup label="Workspace" collapsed={collapsed}>
+            {workspace.map((entry) => <NavItem key={entry.to} entry={entry} collapsed={collapsed} />)}
+          </NavGroup>
+        )}
 
         {!collapsed && pinned.length > 0 && (
           <NavGroup label="Pinned" collapsed={false}>
@@ -254,9 +273,9 @@ function Sidebar({ collapsed, onToggleCollapsed, onClose, onSearch }: SidebarPro
           </NavGroup>
         )}
 
-        {isAdmin && (
+        {administration.length > 0 && (
           <NavGroup label="Administration" collapsed={collapsed}>
-            {ADMIN_NAV.map((entry) => <NavItem key={entry.to} entry={entry} collapsed={collapsed} />)}
+            {administration.map((entry) => <NavItem key={entry.to} entry={entry} collapsed={collapsed} />)}
           </NavGroup>
         )}
       </nav>
@@ -325,14 +344,15 @@ const MODES: { id: ModePreference; label: string; icon: ReactNode }[] = [
 ];
 
 export function AccountMenu({ collapsed, profilePath = '/profile' }: { collapsed: boolean; profilePath?: string }) {
-  const { user, logout } = useAuth();
+  const { user, logout, isSupport } = useAuth();
   const { darkAvailable, preference, setPreference } = useAppearance();
   const navigate = useNavigate();
   if (!user) return null;
   const name = user.full_name || user.username;
 
   const items: MenuItem[] = [
-    { label: 'Profile & security', icon: <User className="h-4 w-4" />, onSelect: () => navigate(profilePath) },
+    // A support session changes nothing on the staff account; its profile waits in the console.
+    ...(isSupport ? [] : [{ label: 'Profile & security', icon: <User className="h-4 w-4" />, onSelect: () => navigate(profilePath) }]),
     ...(darkAvailable
       ? MODES.map((m, i) => ({ label: m.label, icon: m.icon, checked: preference === m.id, onSelect: () => setPreference(m.id), separated: i === 0 }))
       : []),

@@ -119,6 +119,8 @@ class UserResponse(BaseModel):
     # only what the server allows. The server checks every request anyway.
     permissions: list[str] = []
     platform_roles: list[str] = []
+    # Set in a support session: the grant it acts under.
+    support: Optional[dict] = None
 
 
 # Endpoints:

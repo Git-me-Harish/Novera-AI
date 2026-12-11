@@ -9,6 +9,7 @@ const CATEGORIES: AuditCategory[] = [
   { value: 'organization.', label: 'Organizations' },
   { value: 'invitation.', label: 'Owner invitations' },
   { value: 'platform.', label: 'Staff & roles' },
+  { value: 'support.', label: 'Support access' },
   { value: 'auth.', label: 'Staff sign-ins' },
 ];
 

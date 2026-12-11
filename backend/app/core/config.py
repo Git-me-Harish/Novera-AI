@@ -260,6 +260,14 @@ class Settings(BaseSettings):
     # Sign-up never places a stranger inside an existing organization.
     registration_mode: str = Field(default="invite_only", pattern="^(invite_only|self_serve|disabled)$")
     invitation_expire_days: int = Field(default=7, ge=1, le=90)
+    # Support access (app.services.support): the longest an owner may grant,
+    # how long a request waits for an answer, how long break-glass access
+    # lasts, and how long one support-session token lives before the app
+    # renews it (the grant is re-checked on every request regardless).
+    support_grant_max_hours: int = Field(default=72, ge=1, le=720)
+    support_request_expire_days: int = Field(default=7, ge=1, le=30)
+    support_break_glass_minutes: int = Field(default=60, ge=5, le=240)
+    support_session_minutes: int = Field(default=30, ge=5, le=240)
     # Whose branding the sign-in page shows before anyone signs in. Unset:
     # neutral Novera branding. Set it to an organization id when one
     # organization owns this deployment; it is never inferred from a name.

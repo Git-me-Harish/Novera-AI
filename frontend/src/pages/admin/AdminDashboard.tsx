@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Activity, ArrowRight, Bot, Palette, ScrollText, Users } from 'lucide-react';
+import { Activity, ArrowRight, Bot, LifeBuoy, Palette, ScrollText, Users } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import api, { errorMessage, type AuditEvent, type OrganizationUsage } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
@@ -14,12 +14,14 @@ interface Overview {
   recent: AuditEvent[] | null;
 }
 
-const SECTIONS: { to: string; title: string; text: string; icon: ReactNode }[] = [
-  { to: '/admin/members', title: 'Members & invitations', text: 'Invite people, change roles, deactivate accounts.', icon: <Users className="h-5 w-5" /> },
-  { to: '/admin/ai', title: 'AI models', text: 'Choose the providers and models that answer questions.', icon: <Bot className="h-5 w-5" /> },
-  { to: '/admin/customization', title: 'Customization', text: 'Name, logo, colours, type and the sign-in page.', icon: <Palette className="h-5 w-5" /> },
-  { to: '/admin/usage', title: 'Usage & limits', text: 'Plan limits and request rates.', icon: <Activity className="h-5 w-5" /> },
-  { to: '/admin/audit', title: 'Audit log', text: 'Every sign-in, change and upload.', icon: <ScrollText className="h-5 w-5" /> },
+/** Each link needs the permission its page reads with (the same as the sidebar's). */
+const SECTIONS: { to: string; title: string; text: string; icon: ReactNode; permission: string }[] = [
+  { to: '/admin/members', title: 'Members & invitations', text: 'Invite people, change roles, deactivate accounts.', icon: <Users className="h-5 w-5" />, permission: 'members.read' },
+  { to: '/admin/ai', title: 'AI models', text: 'Choose the providers and models that answer questions.', icon: <Bot className="h-5 w-5" />, permission: 'settings.ai.read' },
+  { to: '/admin/customization', title: 'Customization', text: 'Name, logo, colours, type and the sign-in page.', icon: <Palette className="h-5 w-5" />, permission: 'settings.branding.read' },
+  { to: '/admin/usage', title: 'Usage & limits', text: 'Plan limits and request rates.', icon: <Activity className="h-5 w-5" />, permission: 'usage.read' },
+  { to: '/admin/audit', title: 'Audit log', text: 'Every sign-in, change and upload.', icon: <ScrollText className="h-5 w-5" />, permission: 'audit.read' },
+  { to: '/admin/support', title: 'Support access', text: 'Approve, limit and revoke Novera support.', icon: <LifeBuoy className="h-5 w-5" />, permission: 'support.approve' },
 ];
 
 /** A headline figure on the feature band. */
@@ -46,7 +48,7 @@ const ACTION_LABEL: Record<string, string> = {
 const describe = (action: string) => ACTION_LABEL[action] ?? action.replace(/[._]/g, ' ');
 
 export default function AdminDashboard() {
-  const { user } = useAuth();
+  const { user, can } = useAuth();
   const [data, setData] = useState<Overview>({ usage: null, users: null, system: null, recent: null });
   const [failed, setFailed] = useState<string[]>([]);
 
@@ -141,7 +143,7 @@ export default function AdminDashboard() {
       <nav aria-label="Administration sections" className="mt-12 lg:mt-16">
         <h2 className="mono-label">Manage</h2>
         <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {SECTIONS.map((s) => (
+          {SECTIONS.filter((s) => can(s.permission)).map((s) => (
             <li key={s.to}>
               <Link to={s.to} className="group flex h-full items-start gap-3 rounded-md bg-surface p-5 text-ink transition-colors hover:bg-surface-strong hover:no-underline">
                 <span className="mt-0.5 text-ink" aria-hidden>{s.icon}</span>

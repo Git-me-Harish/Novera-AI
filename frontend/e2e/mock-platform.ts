@@ -12,7 +12,7 @@ const ago = (hours: number) => new Date(Date.parse(NOW) - hours * 3_600_000).toI
 
 /** Mirrors app.core.permissions.PLATFORM_ROLE_PERMISSIONS. */
 export const PLATFORM_ROLE_PERMISSIONS: Record<string, string[]> = {
-  platform_owner: ['platform.tenants.read', 'platform.tenants.manage', 'platform.support.request', 'platform.audit.read', 'platform.roles.manage'],
+  platform_owner: ['platform.tenants.read', 'platform.tenants.manage', 'platform.support.request', 'platform.support.break_glass', 'platform.audit.read', 'platform.roles.manage'],
   platform_operator: ['platform.tenants.read', 'platform.tenants.manage'],
   platform_support: ['platform.tenants.read', 'platform.support.request'],
   platform_auditor: ['platform.tenants.read', 'platform.audit.read'],
@@ -35,13 +35,34 @@ type Org = {
   members: Member[];
   invitations: { id: string; email: string; role: string; status: string; created_at: string; expires_at: string; accepted_at: null; revoked_at: string | null }[];
 };
+/** A support grant as app.services.support.grants.grant_dict returns it. */
+export type Grant = {
+  id: string; organization_id: string; organization_name: string | null; requested_by: string; requested_by_email: string;
+  reason: string; requested_level: 'view' | 'edit'; requested_hours: number;
+  status: 'pending' | 'approved' | 'denied' | 'revoked' | 'cancelled' | 'expired'; level: 'view' | 'edit' | null; break_glass: boolean;
+  decided_by_email: string | null; decided_at: string | null; expires_at: string | null; request_expires_at: string | null;
+  ended_by_email: string | null; ended_at: string | null; last_session_at: string | null; created_at: string;
+};
+
+/** The token a support session carries; the mock answers /auth/me as the session when it sees it. */
+export const SUPPORT_TOKEN = 'support-session-token';
+
 type Staff = { id: string; email: string; username: string; full_name: string | null; is_active: boolean; roles: string[]; created_at: string; last_login: string | null };
 
 export interface PlatformMockState {
   organizations: Org[];
   staff: Staff[];
   audit: Record<string, unknown>[];
+  grants: Grant[];
+  /** The grant behind the open support session, if any. */
+  session: string | null;
 }
+
+const grant = (fields: Partial<Grant> & Pick<Grant, 'id' | 'requested_by' | 'requested_by_email' | 'reason' | 'status'>): Grant => ({
+  organization_id: ACME, organization_name: 'Acme Lending', requested_level: 'view', requested_hours: 4, level: null,
+  break_glass: false, decided_by_email: null, decided_at: null, expires_at: null, request_expires_at: null, ended_by_email: null,
+  ended_at: null, last_session_at: null, created_at: ago(1), ...fields,
+});
 
 export function platformState(selfId: string, selfRoles: string[]): PlatformMockState {
   return {
@@ -75,7 +96,58 @@ export function platformState(selfId: string, selfRoles: string[]): PlatformMock
       { id: 'p1', created_at: ago(48), organization_id: null, subject_organization_id: GLOBEX, actor_user_id: selfId, actor_email: 'ops@novera.example', actor_role: 'platform', action: 'organization.suspended', outcome: 'success', target_type: 'organization', target_id: GLOBEX, ip_address: '203.0.113.9', user_agent: 'Mozilla/5.0', request_id: 'req-p1', details: { reason: 'Invoice overdue' } },
       { id: 'p2', created_at: ago(24 * 20), organization_id: null, subject_organization_id: GLOBEX, actor_user_id: selfId, actor_email: 'ops@novera.example', actor_role: 'platform', action: 'organization.created', outcome: 'success', target_type: 'organization', target_id: GLOBEX, ip_address: '203.0.113.9', user_agent: 'Mozilla/5.0', request_id: 'req-p2', details: { name: 'globex-credit' } },
     ],
+    grants: [
+      grant({
+        id: 'grant-dana', requested_by: 'staff-2', requested_by_email: 'dana.support@novera.example', status: 'pending',
+        reason: 'Ticket 4821: answers about group loans cite the wrong policy page.', requested_level: 'edit', requested_hours: 8,
+        created_at: ago(2), request_expires_at: ago(-24 * 7 + 2),
+      }),
+      grant({
+        id: 'grant-ops', requested_by: selfId, requested_by_email: 'ops@novera.example', status: 'approved',
+        reason: 'Ticket 4790: the interest rate schedule fails to reprocess.', level: 'view', created_at: ago(5),
+        decided_by_email: 'maya.rao@acme.example', decided_at: ago(4), expires_at: ago(-3),
+      }),
+      grant({
+        id: 'grant-old', requested_by: selfId, requested_by_email: 'ops@novera.example', status: 'denied',
+        reason: 'Ticket 4702: check the branding import.', created_at: ago(24 * 9),
+        decided_by_email: 'maya.rao@acme.example', decided_at: ago(24 * 9 - 1),
+      }),
+    ],
+    session: null,
   };
+}
+
+/** Owner side of support access (/organization/support-access), as app/api/endpoints/support_access.py. */
+export function handleSupportAccess(
+  route: Route, method: string, path: string, body: () => any, state: PlatformMockState,
+  actor: { email: string; permissions: string[] },
+) {
+  const mine = () => state.grants.filter((g) => g.organization_id === ACME);
+  if (path === '/organization/support-access/active' && method === 'GET') {
+    if (!actor.permissions.includes('audit.read')) return json(route, { detail: 'You do not have permission to do that' }, 403);
+    return json(route, { items: mine().filter((g) => g.status === 'approved') });
+  }
+  if (!path.startsWith('/organization/support-access')) return null;
+  if (!actor.permissions.includes('support.approve')) return json(route, { detail: 'You do not have permission to do that' }, 403);
+  if (path === '/organization/support-access' && method === 'GET') return json(route, { items: mine(), max_hours: 72 });
+  const action = /^\/organization\/support-access\/([^/]+)\/(approve|deny|revoke)$/.exec(path);
+  if (action && method === 'POST') {
+    const found = mine().find((g) => g.id === action[1]);
+    if (!found) return json(route, { detail: 'Support request not found' }, 404);
+    const now = new Date().toISOString();
+    if (action[2] === 'revoke') {
+      if (found.status !== 'approved') return json(route, { detail: 'Only active access can be revoked' }, 409);
+      Object.assign(found, { status: 'revoked', ended_at: now, ended_by_email: actor.email });
+    } else {
+      if (found.status !== 'pending') return json(route, { detail: 'This request was already decided' }, 409);
+      const { level, hours } = action[2] === 'approve' ? body() : { level: null, hours: 0 };
+      Object.assign(found, action[2] === 'approve'
+        ? { status: 'approved', level, expires_at: new Date(Date.now() + hours * 3_600_000).toISOString() }
+        : { status: 'denied' }, { decided_at: now, decided_by_email: actor.email, request_expires_at: null });
+    }
+    return json(route, found);
+  }
+  return null;
 }
 
 const json = (route: Route, body: unknown, status = 200) =>
@@ -110,6 +182,8 @@ const detail = (org: Org) => ({
 
 /** The permission each route needs, as in app/api/route_policy.py. */
 function needed(method: string, path: string): string {
+  if (path.endsWith('/break-glass')) return 'platform.support.break_glass';
+  if (path.endsWith('/support-requests') || path.startsWith('/platform/support-grants')) return 'platform.support.request';
   if (path.startsWith('/platform/staff')) return 'platform.roles.manage';
   if (path === '/platform/audit-log') return 'platform.audit.read';
   return method === 'GET' ? 'platform.tenants.read' : 'platform.tenants.manage';
@@ -263,6 +337,46 @@ export async function handlePlatform(
     const start = Number(url.searchParams.get('cursor') ?? 0);
     const end = start + Number(url.searchParams.get('limit') ?? 50);
     return json(route, { items: items.slice(start, end), next_cursor: end < items.length ? String(end) : null });
+  }
+
+  const orgGrants = /^\/platform\/organizations\/([^/]+)\/(support-grants|support-requests|break-glass)$/.exec(path);
+  if (orgGrants) {
+    const org = state.organizations.find((o) => o.id === orgGrants[1]);
+    if (!org) return json(route, { detail: 'Organization not found' }, 404);
+    if (orgGrants[2] === 'support-grants') return json(route, { items: state.grants.filter((g) => g.organization_id === org.id) });
+    if (org.status !== 'active') return json(route, { detail: 'This organization is suspended' }, 409);
+    const glass = orgGrants[2] === 'break-glass';
+    const input = body();
+    const open = state.grants.find((g) => g.organization_id === org.id && g.requested_by === actor.id && (g.status === 'pending' || g.status === 'approved'));
+    if (open && !(glass && open.status === 'pending')) return json(route, { detail: 'You already have an open request or access here' }, 409);
+    if (open) open.status = 'cancelled';
+    const created = grant({
+      id: `grant-${state.grants.length + 1}`, organization_id: org.id, organization_name: org.display_name,
+      requested_by: actor.id, requested_by_email: actor.email, reason: input.reason, created_at: new Date().toISOString(),
+      ...(glass
+        ? { status: 'approved', break_glass: true, level: 'view', requested_hours: 1, expires_at: new Date(Date.now() + 3_600_000).toISOString() }
+        : { status: 'pending', requested_level: input.level, requested_hours: input.hours, request_expires_at: new Date(Date.now() + 7 * 24 * 3_600_000).toISOString() }),
+    });
+    state.grants.unshift(created);
+    record(glass ? 'support.break_glass' : 'support.requested', org, { reason: input.reason });
+    return json(route, { ...created, owners_notified: owners(org).length, email_sent: true }, 201);
+  }
+  if (path === '/platform/support-grants' && method === 'GET') {
+    return json(route, { items: state.grants.filter((g) => g.requested_by === actor.id) });
+  }
+  const own = /^\/platform\/support-grants\/([^/]+)\/(session|cancel)$/.exec(path);
+  if (own && method === 'POST') {
+    const found = state.grants.find((g) => g.id === own[1] && g.requested_by === actor.id);
+    if (!found) return json(route, { detail: 'Support grant not found' }, 404);
+    if (own[2] === 'cancel') {
+      if (found.status !== 'pending') return json(route, { detail: 'Only a waiting request can be withdrawn' }, 409);
+      Object.assign(found, { status: 'cancelled', ended_at: new Date().toISOString(), ended_by_email: actor.email });
+      return json(route, found);
+    }
+    if (found.status !== 'approved') return json(route, { detail: 'This access is not active' }, 409);
+    found.last_session_at = new Date().toISOString();
+    state.session = found.id;
+    return json(route, { access_token: SUPPORT_TOKEN, expires_at: new Date(Date.now() + 30 * 60_000).toISOString(), grant: found });
   }
 
   if (path === '/platform/staff' && method === 'GET') return json(route, { items: state.staff });

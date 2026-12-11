@@ -105,9 +105,9 @@ What each account may do comes from its platform roles:
 
 | Role | May |
 |---|---|
-| Platform owner | everything below, and change who holds which platform role |
+| Platform owner | everything below, change who holds which platform role, and use emergency access |
 | Operator | create, suspend, reactivate, limit and delete organizations; appoint owners |
-| Support | see organizations; ask an organization for support access (next release) |
+| Support | see organizations; ask an organization for support access |
 | Auditor | see organizations; read the platform audit log |
 
 Accounts are created only in the web service's **Shell** tab. The first one
@@ -142,6 +142,47 @@ Undoing it turns platform owners back into `super_admin`; staff with only
 other roles keep their accounts but can do nothing (the older code does not
 know their role), and audit events no longer record which organization a
 staff action concerned.
+
+### Support access
+
+Staff see nothing inside an organization unless one of its owners approves
+it. A staff member asks from the organization's **Support** tab in the
+console, with a reason; the owners get an email and decide on
+**Administration → Support access**, choosing the level and how long:
+
+| Level | Allows |
+|---|---|
+| View | read documents, chunks and search; AI and branding settings; usage; the audit log; answer keys; the member list |
+| Edit | View, plus correcting documents and chunks, AI and branding settings, and answer keys |
+
+Neither level ever allows chat, members' conversations, inviting or managing
+people, roles, approving support access, or deleting or exporting the
+organization. Access is personal to the person who asked, ends on its own,
+and an owner can revoke it at any time. Every request in a session re-checks
+the grant, the organization (suspension ends it) and the staff member's
+account and role, so any of those changing ends the session at once.
+Everything done in a session is in the organization's audit log and the
+platform's, marked with the grant.
+
+The staff member opens a session from **Support access** in the console; the
+app then shows the organization with a banner, and administrators see a
+notice while anyone from Novera has access. **Emergency access** (platform
+owners only) skips approval for incidents: view only, short, and the owners
+are emailed at once.
+
+Settings (environment, defaults shown): `SUPPORT_GRANT_MAX_HOURS=72`
+(longest an owner may approve), `SUPPORT_REQUEST_EXPIRE_DAYS=7` (an
+undecided request lapses), `SUPPORT_BREAK_GLASS_MINUTES=60`,
+`SUPPORT_SESSION_MINUTES=30` (a session token's life; the app renews it while
+the grant lasts). Emails need SMTP; without it requests still work and the
+console says nobody was emailed. Links in emails use `FRONTEND_URL`.
+
+Migration `20261212_support_grants` adds the `support_grants` table. It
+changes no existing data. To undo it (all grants are lost):
+
+```bash
+cd /app && alembic downgrade 20261211_platform_roles
+```
 
 ### Tenancy inventory (read-only, before any tenancy migration)
 
