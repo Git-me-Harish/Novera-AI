@@ -286,7 +286,7 @@ test.describe('members', () => {
     // Starter questions still work for members (no document list needed).
     await expect(page.getByRole('button', { name: /Who approves a group loan above the branch limit/ })).toBeVisible();
     if (isPhone(page)) await page.getByRole('button', { name: /open navigation/i }).click();
-    const nav = page.getByRole('navigation', { name: 'Sections' }).last();
+    const nav = page.getByRole('navigation', { name: 'Sections', exact: true }).last();
     await expect(nav.getByRole('link', { name: 'Conversations' })).toBeVisible();
     await expect(nav.getByRole('link', { name: 'Documents' })).toHaveCount(0);
     await page.goto('/documents');

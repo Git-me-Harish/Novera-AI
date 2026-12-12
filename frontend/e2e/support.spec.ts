@@ -13,7 +13,7 @@ import { ACME, GLOBEX } from './mock-platform';
 async function sections(page: Page) {
   const open = page.getByRole('button', { name: 'Open navigation' });
   if (await open.isVisible()) await open.click();
-  return page.getByRole('navigation', { name: 'Sections' }).last();
+  return page.getByRole('navigation', { name: 'Sections', exact: true }).last();
 }
 
 test('the owner approves a request at the level and for the time they choose', async ({ page }) => {
