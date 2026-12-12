@@ -8,16 +8,31 @@ const ago = (hours: number) => new Date(Date.parse(NOW) - hours * 3_600_000).toI
 
 export const ORG_ID = '00000000-0000-4000-8000-000000000001';
 
+/** Mirrors app.core.permissions: what an owner and a member may do. */
+export const OWNER_PERMISSIONS = [
+  'account.self', 'audit.read', 'chat.use', 'conversations.own', 'documents.read', 'documents.write', 'evaluation.manage',
+  'evaluation.read', 'knowledge_bases.manage', 'members.invite', 'members.manage', 'members.read', 'organization.delete',
+  'organization.export', 'roles.assign', 'settings.ai', 'settings.ai.read', 'settings.branding', 'settings.branding.read',
+  'support.approve', 'usage.read',
+];
+export const MEMBER_PERMISSIONS = ['account.self', 'chat.use', 'conversations.own'];
+const SUPPORT_VIEW = ['account.self', 'audit.read', 'documents.read', 'evaluation.read', 'members.read', 'settings.ai.read', 'settings.branding.read', 'usage.read'];
+/** Mirrors app.core.permissions.SUPPORT_LEVEL_PERMISSIONS. */
+export const SUPPORT_PERMISSIONS = {
+  view: SUPPORT_VIEW,
+  edit: [...SUPPORT_VIEW, 'documents.write', 'evaluation.manage', 'settings.ai', 'settings.branding'],
+};
+
 export const USERS = {
   admin: {
     id: '00000000-0000-4000-8000-0000000000a1', email: 'maya.rao@acme.example', username: 'maya', full_name: 'Maya Rao',
     avatar_url: null, role: 'org_admin', is_active: true, is_verified: true, preferences: {}, metadata: {},
-    organization_id: ORG_ID, created_at: ago(24 * 200),
+    organization_id: ORG_ID, created_at: ago(24 * 200), permissions: OWNER_PERMISSIONS,
   },
   member: {
     id: '00000000-0000-4000-8000-0000000000b2', email: 'arjun.mehta@acme.example', username: 'arjun', full_name: 'Arjun Mehta',
     avatar_url: null, role: 'user', is_active: true, is_verified: true, preferences: {}, metadata: {},
-    organization_id: ORG_ID, created_at: ago(24 * 90),
+    organization_id: ORG_ID, created_at: ago(24 * 90), permissions: MEMBER_PERMISSIONS,
   },
   platform: {
     id: '00000000-0000-4000-8000-0000000000c3', email: 'ops@novera.example', username: 'ops', full_name: 'Platform Ops',

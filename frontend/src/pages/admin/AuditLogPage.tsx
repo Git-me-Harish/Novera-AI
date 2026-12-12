@@ -14,6 +14,7 @@ const CATEGORIES: AuditCategory[] = [
   { value: 'quota.', label: 'Plan limits' },
   { value: 'access.', label: 'Access denied' },
   { value: 'evaluation.', label: 'Answer quality' },
+  { value: 'support.', label: 'Support access' },
 ];
 
 // Stable across renders: the list reloads only when a filter changes.
@@ -25,7 +26,7 @@ export default function AuditLogPage() {
       <PageHeader
         eyebrow="Administration"
         title="Audit log"
-        description="Who did what, and when. Entries cannot be edited or deleted. Passwords and keys are never recorded. Changes Novera’s staff make to your organization appear here too."
+        description="Who did what, and when. Entries cannot be edited or deleted. Passwords and keys are never recorded. Changes Novera’s staff make to your organization, including during support access, appear here too."
       />
       <AuditTrail
         className="mt-8"

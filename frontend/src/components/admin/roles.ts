@@ -9,6 +9,7 @@ export const ROLE_LABEL: Record<string, string> = {
   admin: 'Administrator',
   org_admin: 'Organization owner',
   platform: 'Novera staff',
+  support: 'Novera support',
 };
 
 export const ROLE_HINT: Record<string, string> = {

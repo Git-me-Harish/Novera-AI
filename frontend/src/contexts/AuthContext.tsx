@@ -8,7 +8,15 @@ import {
   ReactNode,
   useCallback,
 } from 'react';
-import api, { AUTH_EXPIRED_EVENT, refreshAccessToken } from '../services/api';
+import api, {
+  AUTH_EXPIRED_EVENT,
+  SUPPORT_ENDED_EVENT,
+  clearSupportSession,
+  refreshAccessToken,
+  setSupportSession,
+} from '../services/api';
+import platformApi from '../services/platform';
+import { toast } from '../utils/toast';
 
 export interface User {
   id: string;
@@ -27,6 +35,16 @@ export interface User {
   permissions?: string[];
   /** Novera staff only: platform_owner, platform_operator, platform_support, platform_auditor. */
   platform_roles?: string[];
+  /** Set while a member of Novera's staff works inside an organization under a support grant. */
+  support?: SupportContext | null;
+}
+
+export interface SupportContext {
+  grant_id: string;
+  organization_name: string;
+  level: 'view' | 'edit';
+  expires_at: string;
+  break_glass: boolean;
 }
 
 interface AuthContextType {
@@ -47,6 +65,15 @@ interface AuthContextType {
   isAdmin: boolean;
   /** A Novera staff account: works in the platform console, never inside an organization. */
   isPlatform: boolean;
+  /** Novera staff working inside an organization under a support grant. */
+  isSupport: boolean;
+  /** Open a support session under ``grantId`` (the app then acts inside that organization). */
+  startSupport: (grantId: string) => Promise<void>;
+  /**
+   * Leave the support session for the console as staff. A full page load, so
+   * nothing the session loaded from the organization stays in memory.
+   */
+  endSupport: () => void;
   /** Does the signed-in account hold this permission? */
   can: (permission: string) => boolean;
 }
@@ -136,6 +163,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
   }, []);
 
+  // Support sessions: the server ended it (revoked, expired, suspended, role
+  // removed). The staff account is still signed in; go back to it.
+  const reloadUser = useCallback(async () => {
+    try {
+      setUser((await api.getCurrentUser()) as User);
+    } catch {
+      setUser(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onEnded = (event: Event) => {
+      toast.error((event as CustomEvent<string | undefined>).detail || 'Support access has ended.');
+      void reloadUser();
+    };
+    window.addEventListener(SUPPORT_ENDED_EVENT, onEnded);
+    return () => window.removeEventListener(SUPPORT_ENDED_EVENT, onEnded);
+  }, [reloadUser]);
+
+  const startSupport = useCallback(async (grantId: string) => {
+    const session = await platformApi.startSupportSession(grantId);
+    setSupportSession({
+      token: session.access_token,
+      expires_at: session.expires_at,
+      grant_id: grantId,
+      organization_name: session.grant.organization_name,
+    });
+    try {
+      setUser((await api.getCurrentUser()) as User);
+    } catch (error) {
+      clearSupportSession();
+      throw error;
+    }
+  }, []);
+
+  const endSupport = useCallback(() => {
+    clearSupportSession();
+    window.location.assign('/platform/support');
+  }, []);
+
   // Auth actions
   const login = useCallback(async (email: string, password: string) => {
     const response = await api.login(email, password);
@@ -176,6 +243,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     }
     clearTokens();
+    clearSupportSession();
     setUser(null);
   }, []);
 
@@ -198,9 +266,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     logout,
     updateProfile,
     isAuthenticated: !!user,
-    // Organization administrators only: platform accounts hold no access inside an organization.
-    isAdmin: user?.role === 'admin' || user?.role === 'org_admin',
+    // Organization administrators, and Novera staff in a support session (whose
+    // pages then follow the grant's permissions). Platform accounts on their
+    // own hold no access inside an organization.
+    isAdmin: user?.role === 'admin' || user?.role === 'org_admin' || user?.role === 'support',
     isPlatform: user?.role === 'platform',
+    isSupport: user?.role === 'support',
+    startSupport,
+    endSupport,
     can: (permission: string) => Boolean(user?.permissions?.includes(permission)),
   };
 

@@ -87,6 +87,7 @@ REQUESTS = {
     f"POST {rp.V1}/admin/users/{{user_id}}/reset-password": {"json": {"new_password": "Taken-Over-Passw0rd!"}},
     f"POST {rp.V1}/evaluation/sets/{{set_id}}/cases": {"json": {"category": "fact", "question": "Planted?"}},
     f"PATCH {rp.V1}/evaluation/cases/{{case_id}}": {"json": {"question": "Taken over?"}},
+    f"POST {rp.V1}/organization/support-access/{{grant_id}}/approve": {"json": {"level": "edit", "hours": 4}},
 }
 
 # Routes that carry a foreign id in the body rather than the path.

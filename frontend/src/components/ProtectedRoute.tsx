@@ -5,6 +5,9 @@ import { useAuth } from '../contexts/AuthContext';
 import { PLATFORM_PROFILE, platformHome } from './platform/PlatformLayout';
 import { EmptyState, PageLoader } from '../ui';
 
+// Pages a support session has no access to: its home is the organization's administration.
+const SUPPORT_ELSEWHERE = /^\/(?:$|chat|conversations|profile)/;
+
 function Refusal({ icon, title, back, backLabel, children }: {
   icon: ReactNode; title: string; back: string; backLabel: string; children: ReactNode;
 }) {
@@ -21,18 +24,25 @@ function Refusal({ icon, title, back, backLabel, children }: {
  * Signed-in pages. The organization workspace (default) and the platform
  * console are separate areas: Novera's staff hold no access inside any
  * organization, so they are sent to the console; organization accounts are
- * refused there. The server enforces both; this only avoids dead ends.
+ * refused there. A member of staff in a support session works inside one
+ * organization's administration only (never chat, conversations or the
+ * console) until they end the session. The server enforces all of it; this
+ * only avoids dead ends.
  */
 export default function ProtectedRoute({ children, adminOnly = false, area = 'workspace' }: {
   children: ReactNode;
   adminOnly?: boolean;
   area?: 'workspace' | 'platform';
 }) {
-  const { isAuthenticated, isAdmin, isPlatform, can, loading } = useAuth();
+  const { isAuthenticated, isAdmin, isPlatform, isSupport, can, loading } = useAuth();
   const location = useLocation();
 
   if (loading) return <PageLoader />;
   if (!isAuthenticated) return <Navigate to="/login" state={{ from: location }} replace />;
+
+  if (isSupport && (area === 'platform' || SUPPORT_ELSEWHERE.test(location.pathname))) {
+    return <Navigate to="/admin" replace />;
+  }
 
   if (area === 'platform') {
     if (!isPlatform) {

@@ -13,11 +13,14 @@ import { Badge, Button, Card, EmptyState, IconButton, Input, Menu, Modal, Notice
 import { CaseReview } from '../../components/evaluation/CaseReview';
 import { CATEGORY, CATEGORY_ORDER, STATUS, VARIANT, generationActive } from '../../components/evaluation/labels';
 import { toast } from '../../utils/toast';
+import { useAuth } from '../../contexts/AuthContext';
 
 type Filter = EvalCaseStatus | 'all';
 const PAGE = 200;
 
 export default function EvalSetPage() {
+  // View-only support access reads the cases but cannot review, draft, freeze or delete.
+  const canManage = useAuth().can('evaluation.manage');
   const { setId = '' } = useParams<{ setId: string }>();
   const navigate = useNavigate();
   const [set, setSet] = useState<EvalSetDetail | null>(null);
@@ -159,7 +162,7 @@ export default function EvalSetPage() {
           : `${set.totals.approved} of ${set.target_size} approved. Approve, correct or reject every draft, then freeze the set.`}
         actions={
           <>
-            {frozen ? <Badge tone="success"><Lock className="h-3 w-3" aria-hidden /> Frozen</Badge> : (
+            {frozen ? <Badge tone="success"><Lock className="h-3 w-3" aria-hidden /> Frozen</Badge> : canManage && (
               <>
                 <Button variant="outline" leading={<Sparkles className="h-4 w-4" />} onClick={startDrafting} loading={busy && !confirm} disabled={drafting || missing === 0}
                   title={missing === 0 ? 'Every category has enough questions. Review the drafts first.' : undefined}>
@@ -176,7 +179,7 @@ export default function EvalSetPage() {
               trigger={(props) => <IconButton {...props} label="More actions" tone="outline"><MoreHorizontal className="h-4 w-4" /></IconButton>}
               items={[
                 { label: frozen ? 'Download (.jsonl)' : 'Download approved so far', icon: <Download className="h-4 w-4" />, onSelect: download, disabled: set.totals.approved === 0 },
-                ...(!frozen ? [{ label: 'Delete answer key', icon: <Trash2 className="h-4 w-4" />, danger: true, separated: true, onSelect: () => setConfirm('delete') }] : []),
+                ...(!frozen && canManage ? [{ label: 'Delete answer key', icon: <Trash2 className="h-4 w-4" />, danger: true, separated: true, onSelect: () => setConfirm('delete') }] : []),
               ]}
             />
           </>
@@ -245,7 +248,7 @@ export default function EvalSetPage() {
                   </button>
                   <CaseReview
                     caseId={selected}
-                    readOnly={frozen}
+                    readOnly={frozen || !canManage}
                     onDecided={onDecided}
                     onSaved={(updated) => setCases((list) => list?.map((c) => (c.id === updated.id ? { ...c, ...updated } : c)) ?? list)}
                     onNext={index < (cases.length - 1) ? () => move(1) : undefined}

@@ -150,11 +150,12 @@ def test_members_hold_only_member_permissions_and_unknown_roles_hold_nothing():
     assert permissions_for("auditor") == frozenset() and permissions_for(None) == frozenset()
 
 
-def test_every_tenant_permission_used_by_a_route_is_held_by_an_administrator():
-    from app.core.permissions import permissions_for
+def test_every_tenant_permission_used_by_a_route_is_held_by_an_owner_and_admins_lack_only_owner_ones():
+    from app.core.permissions import OWNER_ONLY, permissions_for
 
     used = {p.permission for p in rp.ROUTE_POLICIES.values() if p.access is rp.Access.TENANT}
-    assert used <= permissions_for("admin"), sorted(used - permissions_for("admin"))
+    assert used <= permissions_for("org_admin"), sorted(used - permissions_for("org_admin"))
+    assert used - permissions_for("admin") <= OWNER_ONLY, sorted(used - permissions_for("admin") - OWNER_ONLY)
 
 
 async def test_a_route_without_an_entry_is_refused():

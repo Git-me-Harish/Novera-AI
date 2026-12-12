@@ -22,7 +22,9 @@ function Stat({ label, value }: { label: string; value: string | number }) {
 
 export default function DocumentEditorPage() {
   const { documentId = '' } = useParams<{ documentId: string }>();
-  const { isAdmin } = useAuth();
+  const { can } = useAuth();
+  // Administrators, and support sessions with edit access; view-only support reads.
+  const canWrite = can('documents.write');
 
   const [info, setInfo] = useState<DocumentInfo | null>(null);
   const [chunks, setChunks] = useState<ChunkData[]>([]);
@@ -131,8 +133,8 @@ export default function DocumentEditorPage() {
         actions={
           <>
             <Button variant="outline" leading={<Eye className="h-4 w-4" />} onClick={() => setPreviewing(true)}>Original</Button>
-            {isAdmin && <Button variant="outline" leading={<Pencil className="h-4 w-4" />} onClick={() => setEditingDetails(true)}>Details</Button>}
-            {isAdmin && (
+            {canWrite && <Button variant="outline" leading={<Pencil className="h-4 w-4" />} onClick={() => setEditingDetails(true)}>Details</Button>}
+            {canWrite && (
               <Button
                 variant="outline"
                 leading={<Sparkles className="h-4 w-4" />}
@@ -159,7 +161,7 @@ export default function DocumentEditorPage() {
         <Stat label="Titled" value={chunks.length ? `${Math.round((titled / chunks.length) * 100)}%` : '—'} />
       </dl>
 
-      {!isAdmin && (
+      {!canWrite && (
         <p className="mt-4 text-caption text-ink-muted">You can read every chunk. Administrators can correct text that was extracted badly.</p>
       )}
 
@@ -173,7 +175,7 @@ export default function DocumentEditorPage() {
         <ChunkEditor
           key={open.id}
           chunk={open}
-          canEdit={isAdmin}
+          canEdit={canWrite}
           onUpdated={onUpdated}
           onRemoved={onRemoved}
           onHistory={(id) => { setOpen(null); setHistoryFor(id); }}

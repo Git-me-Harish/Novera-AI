@@ -7,10 +7,11 @@ central access check (``app.api.dependencies.authorization``) resolves all of
 that once per request into a ``Principal``, and handlers read the caller's
 organization from it, never from the client.
 
-Today a person acts in the one organization their account belongs to, with
-their account's role. Support sessions (6d) and memberships in several
-organizations (6e) change only how the principal is resolved, not the
-handlers that use it.
+A person acts in the one organization their account belongs to, with their
+account's role. A member of Novera's staff in a support session acts in the
+organization whose owner approved the grant, with only the grant's
+permissions (``support`` is set). Memberships in several organizations (6e)
+will change only how the principal is resolved, not the handlers that use it.
 
 A principal exposes the account's identity (``id``, ``email`` ...) under the
 same names as ``User`` so audit records and services take either. It is not
@@ -19,6 +20,7 @@ an ORM object: changing the account goes through ``principal.account``.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
@@ -31,6 +33,16 @@ from app.models.user import User
 _EVERYONE = MEMBER_PERMISSIONS | {ACCOUNT_PERMISSION}
 
 
+@dataclass(frozen=True)
+class SupportContext:
+    """The support grant a staff member's session acts under."""
+    grant_id: UUID
+    level: str
+    expires_at: datetime
+    break_glass: bool
+    organization_name: str
+
+
 @dataclass(frozen=True, eq=False)
 class Principal:
     account: User
@@ -41,6 +53,8 @@ class Principal:
     role: Optional[str]
     permissions: frozenset[str]
     platform_roles: frozenset[str] = field(default_factory=frozenset)
+    # Set only for a support session.
+    support: Optional[SupportContext] = None
 
     # ── the account's identity ─────────────────────────────────────────────
     @property
@@ -65,7 +79,13 @@ class Principal:
 
     @property
     def is_platform(self) -> bool:
-        return self.account.role == PLATFORM_ACCOUNT_ROLE
+        """Acting as Novera's staff on the platform. A support session is not: it acts inside one organization."""
+        return self.account.role == PLATFORM_ACCOUNT_ROLE and self.support is None
+
+    @property
+    def support_grant_id(self) -> Optional[UUID]:
+        """The grant a support session acts under; audit records carry it."""
+        return self.support.grant_id if self.support else None
 
     def is_admin(self) -> bool:
         """Administers the organization it acts in."""
@@ -75,4 +95,4 @@ class Principal:
     is_org_admin = is_admin
 
 
-__all__ = ["Principal"]
+__all__ = ["Principal", "SupportContext"]

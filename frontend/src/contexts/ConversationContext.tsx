@@ -16,9 +16,10 @@ const ConversationContext = createContext<ConversationContextType | undefined>(u
 const RECENT_LIMIT = 30;
 
 export function ConversationProvider({ children }: { children: ReactNode }) {
-  const { isAuthenticated, isPlatform } = useAuth();
-  // Platform accounts have no conversations: they work in no organization.
-  const hasConversations = isAuthenticated && !isPlatform;
+  const { isAuthenticated, can } = useAuth();
+  // Only people of the organization have conversations: never Novera's staff,
+  // in the console or in a support session.
+  const hasConversations = isAuthenticated && can('conversations.own');
   const [currentConversationId, setCurrentConversationId] = useState<string | null>(null);
   const [recent, setRecent] = useState<ConversationSummary[]>([]);
   const [recentLoading, setRecentLoading] = useState(false);

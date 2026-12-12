@@ -55,6 +55,13 @@ export const ACTIONS: Record<string, string> = {
   'evaluation.set_frozen': 'Froze answer key',
   'evaluation.set_deleted': 'Deleted answer key',
   'evaluation.set_exported': 'Downloaded answer key',
+  'support.requested': 'Asked for support access',
+  'support.approved': 'Approved support access',
+  'support.denied': 'Declined support access',
+  'support.revoked': 'Revoked support access',
+  'support.cancelled': 'Withdrew a support request',
+  'support.break_glass': 'Used emergency support access',
+  'support.session_started': 'Opened a support session',
 };
 
 export interface AuditCategory {
@@ -98,7 +105,8 @@ function Row({ event, subject }: { event: AuditEvent; subject?: (event: AuditEve
             {typeof event.details?.filename === 'string' && <span className="text-ink-muted"> · {event.details.filename}</span>}
             {about && <span className="text-ink-muted"> · {about}</span>}
           </span>
-          <span className="justify-self-end">
+          <span className="flex flex-wrap justify-end gap-1 justify-self-end">
+            {typeof event.details?.support_grant_id === 'string' && <Badge tone="info">Novera support</Badge>}
             {event.outcome !== 'success' && <Badge tone={OUTCOME_TONE[event.outcome]}>{event.outcome}</Badge>}
           </span>
         </summary>

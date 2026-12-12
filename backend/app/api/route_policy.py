@@ -36,10 +36,14 @@ TENANT_PERMISSIONS = frozenset({
     "documents.write",
     "knowledge_bases.manage",
     "members.invite",
+    "members.read",
     "members.manage",
     "roles.assign",
+    "settings.ai.read",
     "settings.ai",
+    "settings.branding.read",
     "settings.branding",
+    "evaluation.read",
     "evaluation.manage",
     "usage.read",
     "audit.read",
@@ -58,6 +62,7 @@ PLATFORM_PERMISSIONS = frozenset({
     "platform.support.request",
     "platform.audit.read",
     "platform.roles.manage",
+    "platform.support.break_glass",
 })
 
 ACCOUNT_PERMISSION = "account.self"
@@ -177,20 +182,20 @@ ROUTE_POLICIES: dict[str, RoutePolicy] = {
 
     # ── branding ────────────────────────────────────────────────────────────
     f"GET {V1}/customization/current": _public(),
-    f"GET {V1}/admin/customization": _tenant("settings.branding"),
+    f"GET {V1}/admin/customization": _tenant("settings.branding.read"),
     f"PUT {V1}/admin/customization": _tenant("settings.branding"),
     f"POST {V1}/admin/customization/logo": _tenant("settings.branding"),
     f"DELETE {V1}/admin/customization/logo": _tenant("settings.branding"),
     f"POST {V1}/admin/customization/reset": _tenant("settings.branding"),
-    f"GET {V1}/admin/customization/presets": _tenant("settings.branding"),
+    f"GET {V1}/admin/customization/presets": _tenant("settings.branding.read"),
     f"POST {V1}/admin/customization/apply-preset": _tenant("settings.branding"),
-    f"GET {V1}/admin/customization/export": _tenant("settings.branding"),
+    f"GET {V1}/admin/customization/export": _tenant("settings.branding.read"),
 
     # ── members and administration ──────────────────────────────────────────
-    f"GET {V1}/admin/users": _tenant("members.manage"),
-    f"GET {V1}/admin/users/stats": _tenant("members.manage"),
+    f"GET {V1}/admin/users": _tenant("members.read"),
+    f"GET {V1}/admin/users/stats": _tenant("members.read"),
     f"POST {V1}/admin/users": _tenant("members.manage"),
-    f"GET {V1}/admin/users/{{user_id}}": _tenant("members.manage"),
+    f"GET {V1}/admin/users/{{user_id}}": _tenant("members.read"),
     f"PUT {V1}/admin/users/{{user_id}}": _tenant("roles.assign"),
     f"DELETE {V1}/admin/users/{{user_id}}": _tenant("members.manage"),
     f"POST {V1}/admin/users/{{user_id}}/reset-password": _tenant("members.manage"),
@@ -207,26 +212,33 @@ ROUTE_POLICIES: dict[str, RoutePolicy] = {
     f"GET {V1}/organization/usage": _tenant("usage.read"),
     f"GET {V1}/organization/audit-log": _tenant("audit.read"),
 
+    # ── support access (the owner decides; administrators see that it is on) ─
+    f"GET {V1}/organization/support-access": _tenant("support.approve"),
+    f"GET {V1}/organization/support-access/active": _tenant("audit.read"),
+    f"POST {V1}/organization/support-access/{{grant_id}}/approve": _tenant("support.approve"),
+    f"POST {V1}/organization/support-access/{{grant_id}}/deny": _tenant("support.approve"),
+    f"POST {V1}/organization/support-access/{{grant_id}}/revoke": _tenant("support.approve"),
+
     # ── AI settings ─────────────────────────────────────────────────────────
-    f"GET {V1}/ai/providers": _tenant("settings.ai"),
-    f"GET {V1}/organization/ai-settings": _tenant("settings.ai"),
+    f"GET {V1}/ai/providers": _tenant("settings.ai.read"),
+    f"GET {V1}/organization/ai-settings": _tenant("settings.ai.read"),
     f"PUT {V1}/organization/ai-settings": _tenant("settings.ai"),
     f"DELETE {V1}/organization/ai-settings": _tenant("settings.ai"),
     f"POST {V1}/organization/ai-settings/test": _tenant("settings.ai"),
     f"POST {V1}/organization/ai-settings/models": _tenant("settings.ai"),
 
     # ── answer keys ─────────────────────────────────────────────────────────
-    f"GET {V1}/evaluation/sets": _tenant("evaluation.manage"),
+    f"GET {V1}/evaluation/sets": _tenant("evaluation.read"),
     f"POST {V1}/evaluation/sets": _tenant("evaluation.manage"),
-    f"GET {V1}/evaluation/sets/{{set_id}}": _tenant("evaluation.manage"),
+    f"GET {V1}/evaluation/sets/{{set_id}}": _tenant("evaluation.read"),
     f"DELETE {V1}/evaluation/sets/{{set_id}}": _tenant("evaluation.manage"),
     f"POST {V1}/evaluation/sets/{{set_id}}/generate": _tenant("evaluation.manage"),
     f"POST {V1}/evaluation/sets/{{set_id}}/generate/cancel": _tenant("evaluation.manage"),
     f"POST {V1}/evaluation/sets/{{set_id}}/freeze": _tenant("evaluation.manage"),
-    f"GET {V1}/evaluation/sets/{{set_id}}/export": _tenant("evaluation.manage"),
-    f"GET {V1}/evaluation/sets/{{set_id}}/cases": _tenant("evaluation.manage"),
+    f"GET {V1}/evaluation/sets/{{set_id}}/export": _tenant("evaluation.read"),
+    f"GET {V1}/evaluation/sets/{{set_id}}/cases": _tenant("evaluation.read"),
     f"POST {V1}/evaluation/sets/{{set_id}}/cases": _tenant("evaluation.manage"),
-    f"GET {V1}/evaluation/cases/{{case_id}}": _tenant("evaluation.manage"),
+    f"GET {V1}/evaluation/cases/{{case_id}}": _tenant("evaluation.read"),
     f"PATCH {V1}/evaluation/cases/{{case_id}}": _tenant("evaluation.manage"),
 
     # ── platform console (Novera's staff) ───────────────────────────────────
@@ -247,6 +259,12 @@ ROUTE_POLICIES: dict[str, RoutePolicy] = {
     f"POST {V1}/platform/organizations/{{organization_id}}/owner-invitations": _platform("platform.tenants.manage"),
     f"DELETE {V1}/platform/organizations/{{organization_id}}/owner-invitations/{{invitation_id}}":
         _platform("platform.tenants.manage"),
+    f"GET {V1}/platform/organizations/{{organization_id}}/support-grants": _platform("platform.tenants.read"),
+    f"POST {V1}/platform/organizations/{{organization_id}}/support-requests": _platform("platform.support.request"),
+    f"POST {V1}/platform/organizations/{{organization_id}}/break-glass": _platform("platform.support.break_glass"),
+    f"GET {V1}/platform/support-grants": _platform("platform.support.request"),
+    f"POST {V1}/platform/support-grants/{{grant_id}}/session": _platform("platform.support.request"),
+    f"POST {V1}/platform/support-grants/{{grant_id}}/cancel": _platform("platform.support.request"),
     f"GET {V1}/platform/audit-log": _platform("platform.audit.read"),
     f"GET {V1}/platform/staff": _platform("platform.roles.manage"),
     f"PUT {V1}/platform/staff/{{user_id}}/roles": _platform("platform.roles.manage"),

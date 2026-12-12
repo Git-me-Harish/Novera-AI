@@ -34,6 +34,8 @@ const OrganizationsPage = lazy(() => import('./pages/platform/OrganizationsPage'
 const OrganizationDetailPage = lazy(() => import('./pages/platform/OrganizationDetailPage'));
 const StaffPage = lazy(() => import('./pages/platform/StaffPage'));
 const PlatformAuditPage = lazy(() => import('./pages/platform/PlatformAuditPage'));
+const PlatformSupportPage = lazy(() => import('./pages/platform/SupportPage'));
+const SupportAccessPage = lazy(() => import('./pages/admin/SupportAccessPage'));
 
 const admin = (page: JSX.Element) => <ProtectedRoute adminOnly>{page}</ProtectedRoute>;
 const needs = (permission: string, page: JSX.Element) => <PlatformPermission permission={permission}>{page}</PlatformPermission>;
@@ -62,6 +64,7 @@ function AppRoutes() {
                       <Route index element={needs('platform.tenants.read', <PlatformOverviewPage />)} />
                       <Route path="organizations" element={needs('platform.tenants.read', <OrganizationsPage />)} />
                       <Route path="organizations/:organizationId" element={needs('platform.tenants.read', <OrganizationDetailPage />)} />
+                      <Route path="support" element={needs('platform.support.request', <PlatformSupportPage />)} />
                       <Route path="staff" element={needs('platform.roles.manage', <StaffPage />)} />
                       <Route path="audit" element={needs('platform.audit.read', <PlatformAuditPage />)} />
                       <Route path="profile" element={<ProfilePage />} />
@@ -96,6 +99,7 @@ function AppRoutes() {
                       <Route path="/admin/customization" element={admin(<CustomizationPage />)} />
                       <Route path="/admin/evaluation" element={admin(<EvaluationPage />)} />
                       <Route path="/admin/evaluation/:setId" element={admin(<EvalSetPage />)} />
+                      <Route path="/admin/support" element={admin(<SupportAccessPage />)} />
                       {/* Old bookmarks */}
                       <Route path="/admin/branding" element={<Navigate to="/admin/customization" replace />} />
                       <Route path="/admin/users" element={<Navigate to="/admin/members" replace />} />

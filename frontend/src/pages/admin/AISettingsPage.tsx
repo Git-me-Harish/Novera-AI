@@ -12,6 +12,7 @@ import api, {
 import { PasswordInput } from '../../components/auth/PasswordInput';
 import { Badge, Button, Card, Combobox, Field, Input, Modal, Notice, PageHeader, SectionHeader, Select, Skeleton, cn, type ComboboxHandle } from '../../ui';
 import { toast } from '../../utils/toast';
+import { useAuth } from '../../contexts/AuthContext';
 
 const FAILURE: Record<ProbeFailure, string> = {
   unauthorized: 'The provider rejected the API key.',
@@ -31,6 +32,8 @@ const chainLabel = (label: string, providers: AIProvider[]) => {
 type Mode = 'platform' | 'custom';
 
 export default function AISettingsPage() {
+  // View-only support access reads the settings but cannot change them.
+  const canChange = useAuth().can('settings.ai');
   const modelField = useRef<ComboboxHandle>(null);
   // Bumped when a model list arrives; the list opens once it has rendered.
   const [revealModels, setRevealModels] = useState(0);
@@ -203,7 +206,8 @@ export default function AISettingsPage() {
       {!current ? (
         <div className="mt-8 space-y-4"><Skeleton className="h-64" /><Skeleton className="h-40" /></div>
       ) : (
-        <form onSubmit={save} className="mt-8 space-y-6" noValidate>
+        <form onSubmit={save} className="mt-8" noValidate>
+          <fieldset disabled={!canChange} className="space-y-6">
           {error && <Notice tone="error">{error}</Notice>}
 
           <Card>
@@ -355,12 +359,13 @@ export default function AISettingsPage() {
             </dl>
           </Card>
 
-          <div className="flex flex-col-reverse gap-2 border-t border-border pt-6 sm:flex-row sm:justify-between">
+          {canChange && <div className="flex flex-col-reverse gap-2 border-t border-border pt-6 sm:flex-row sm:justify-between">
             <Button variant="ghost" leading={<RotateCcw className="h-4 w-4" />} onClick={() => setConfirmReset(true)} disabled={saving || (!current.chat && current.temperature === null && current.max_response_tokens === null && current.allow_platform_fallback)}>
               Reset to platform defaults
             </Button>
             <Button type="submit" loading={saving}>Save</Button>
-          </div>
+          </div>}
+          </fieldset>
         </form>
       )}
 

@@ -5,11 +5,14 @@ import { format } from 'date-fns';
 import api, { errorMessage, type EvalSetSummary } from '../../services/api';
 import { Badge, Button, Checkbox, EmptyState, Field, Input, Modal, Notice, PageHeader, Select, Skeleton } from '../../ui';
 import { generationActive } from '../../components/evaluation/labels';
+import { useAuth } from '../../contexts/AuthContext';
 
 const SIZES = [50, 100, 150, 200];
 
 /** Answer keys: reviewed questions every model or settings change is measured against. */
 export default function EvaluationPage() {
+  // View-only support access reads answer keys but cannot create or change them.
+  const canManage = useAuth().can('evaluation.manage');
   const [sets, setSets] = useState<EvalSetSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -28,7 +31,7 @@ export default function EvaluationPage() {
         eyebrow="Administration"
         title="Answer quality"
         description="An answer key is a set of questions about your documents with answers that people who know them have checked. Every change to models or settings is measured against it before it reaches your members."
-        actions={<Button leading={<Plus className="h-4 w-4" />} onClick={() => setCreating(true)}>New answer key</Button>}
+        actions={canManage && <Button leading={<Plus className="h-4 w-4" />} onClick={() => setCreating(true)}>New answer key</Button>}
       />
 
       <div className="mt-8">
@@ -40,7 +43,7 @@ export default function EvaluationPage() {
           <EmptyState
             icon={<ClipboardCheck className="h-5 w-5" />}
             title="No answer key yet"
-            action={<Button onClick={() => setCreating(true)}>Create the first one</Button>}
+            action={canManage ? <Button onClick={() => setCreating(true)}>Create the first one</Button> : undefined}
           >
             Novera drafts questions from your documents. You approve, correct or reject each one, then freeze the set.
           </EmptyState>

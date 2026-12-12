@@ -10,6 +10,10 @@ Three ways to record:
   * ``record_independent(...)`` commits in its own session, for denials and
     failures whose request session will roll back (failed login, quota hit).
 
+Whatever a member of staff does in a support session is recorded by the
+same calls: the event names the support grant, and a copy goes to the
+platform log, so both the organization and Novera see it.
+
 Two logs read from one table: an organization's log is its rows; the
 platform log is the rows with no organization (``subject_organization_id``
 names the organization a platform event concerns).
@@ -62,6 +66,13 @@ class Action:
     PLATFORM_ROLES_CHANGED = "platform.roles_changed"
     PLATFORM_STAFF_DEACTIVATED = "platform.staff_deactivated"
     PLATFORM_STAFF_REACTIVATED = "platform.staff_reactivated"
+    SUPPORT_REQUESTED = "support.requested"
+    SUPPORT_APPROVED = "support.approved"
+    SUPPORT_DENIED = "support.denied"
+    SUPPORT_REVOKED = "support.revoked"
+    SUPPORT_CANCELLED = "support.cancelled"
+    SUPPORT_BREAK_GLASS = "support.break_glass"
+    SUPPORT_SESSION_STARTED = "support.session_started"
     BRANDING_UPDATED = "organization.branding_updated"
     AI_SETTINGS_UPDATED = "ai_settings.updated"
     AI_SETTINGS_RESET = "ai_settings.reset"
@@ -134,13 +145,29 @@ def snapshot(user: Any) -> SimpleNamespace:
     them afterwards on an async session fails, losing the audit event.
     """
     return SimpleNamespace(id=user.id, email=user.email, role=user.role,
-                           organization_id=user.organization_id)
+                           organization_id=user.organization_id,
+                           support_grant_id=getattr(user, "support_grant_id", None))
+
+
+def _events(action: str, kwargs: dict[str, Any]) -> list[AuditEvent]:
+    """The event, plus its platform copy when a support session did it."""
+    grant_id = getattr(kwargs.get("actor"), "support_grant_id", None)
+    if grant_id is None or kwargs.get("platform"):
+        return [_build(action, **kwargs)]
+    kwargs = {**kwargs, "details": {**(kwargs.get("details") or {}), "support_grant_id": str(grant_id)}}
+    organization_id = kwargs.get("organization_id") or getattr(kwargs["actor"], "organization_id", None)
+    return [
+        _build(action, **kwargs),
+        _build(action, **{**kwargs, "organization_id": None, "subject_organization_id": organization_id,
+                          "platform": True}),
+    ]
 
 
 def record(db: AsyncSession, action: str, **kwargs: Any) -> None:
     """Add an event to ``db``; it commits together with the caller's change."""
     try:
-        db.add(_build(action, **kwargs))
+        for event in _events(action, kwargs):
+            db.add(event)
     except Exception as exc:  # pragma: no cover - defensive
         logger.error(f"Audit event {action} not recorded: {type(exc).__name__}")
 
@@ -169,7 +196,7 @@ async def record_independent(action: str, **kwargs: Any) -> None:
 
     try:
         async with AsyncSessionLocal() as db:
-            db.add(_build(action, **kwargs))
+            db.add_all(_events(action, kwargs))
             await db.commit()
     except Exception as exc:
         logger.error(f"Audit event {action} not recorded: {type(exc).__name__}")

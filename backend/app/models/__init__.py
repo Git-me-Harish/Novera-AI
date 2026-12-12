@@ -7,6 +7,7 @@ from app.models.conversation import Conversation, ConversationMessage
 from app.models.tenancy import AuditEvent, OrganizationInvitation
 from app.models.evaluation import EvalSet, EvalCase
 from app.models.platform import PlatformRoleAssignment
+from app.models.support import SupportGrant
 
 __all__ = [
     'Organization',
@@ -25,4 +26,5 @@ __all__ = [
     'EvalSet',
     'EvalCase',
     'PlatformRoleAssignment',
+    'SupportGrant',
 ]
