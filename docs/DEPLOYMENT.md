@@ -223,6 +223,46 @@ one release and are then dropped. No one is signed out. To undo it
 cd /app && alembic downgrade 20261212_support_grants
 ```
 
+### Sessions and sign-in links
+
+Signing in sets a **session cookie** (`novera_refresh`). It is `HttpOnly`, so
+page scripts cannot read it. It is `SameSite=Strict`, so other sites cannot
+make the browser send it. It is `Secure` everywhere except local development.
+It is sent only to `/api/v1/auth`. The access token lives only in the open
+tab's memory. Each page load, and each expiry, exchanges the cookie for a new
+access token. Neither token is kept in `localStorage`.
+
+- Every exchange replaces the session token with a new one. If an
+  already-replaced token is presented again, the whole session ends and
+  `auth.session_reuse_detected` is recorded: one copy was stolen, and both
+  holders must sign in again. Tabs exchange one at a time. A token replaced
+  in the last 30 seconds still works, so two tabs refreshing together do not
+  sign the person out.
+- A session lasts 7 days from sign-in (`REFRESH_TOKEN_EXPIRE_DAYS`).
+  Refreshing does not extend it.
+- Signing out ends the session in that browser, and every open tab follows.
+  Changing the password signs out the account's other sessions. Resetting it
+  signs out all of them and voids the account's other reset links.
+- The database keeps only SHA-256 hashes of session, password-reset and
+  email-verification tokens. Each reset or verification link works once.
+
+The cookie needs the app and the API on the same site. The standard setup
+already does this: the web app is served from the API's own origin. A
+separate frontend host must share the API's registrable domain, for example
+`app.example.com` and `api.example.com`. A host on another site, such as two
+different `onrender.com` subdomains, will not keep anyone signed in.
+`REFRESH_COOKIE_SECURE=true` forces the `Secure` flag on in an environment
+named `development`.
+
+Migration `20261214_hashed_tokens` **signs everyone out once**: it deletes
+every existing session. It also hashes outstanding reset and verification
+tokens in place, so links already sent keep working. To undo it (people sign
+in again, and outstanding links stop working):
+
+```bash
+cd /app && alembic downgrade 20261213_memberships
+```
+
 ### Tenancy inventory (read-only, before any tenancy migration)
 
 Before a migration that changes how data belongs to organizations, take an

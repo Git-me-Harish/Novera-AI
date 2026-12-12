@@ -77,30 +77,6 @@ def create_access_token(
     return jwt.encode(to_encode, secret, algorithm=settings.algorithm)
 
 
-def create_refresh_token(
-    data: Dict[str, Any],
-    expires_delta: Optional[timedelta] = None,
-) -> str:
-    """
-    Create a signed JWT refresh token.
-
-    Args:
-        data: Payload to encode (must include 'sub').
-        expires_delta: Override default expiry (REFRESH_TOKEN_EXPIRE_DAYS).
-
-    Returns:
-        Encoded JWT string.
-    """
-    secret = _require_secret_key()
-    to_encode = data.copy()
-    expire = datetime.now(timezone.utc) + (
-        expires_delta
-        or timedelta(days=settings.refresh_token_expire_days)
-    )
-    to_encode.update({"exp": expire, "type": TokenType.REFRESH})
-    return jwt.encode(to_encode, secret, algorithm=settings.algorithm)
-
-
 def create_support_token(*, user_id: str, grant_id: str, organization_id: str, expires_at: datetime) -> str:
     """A support-session token: the staff member, the grant, and the organization it acts in."""
     return jwt.encode(
@@ -175,7 +151,6 @@ __all__ = [
     "verify_password",
     "get_password_hash",
     "create_access_token",
-    "create_refresh_token",
     "create_support_token",
     "decode_token",
     "validate_password_strength",

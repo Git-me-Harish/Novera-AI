@@ -157,6 +157,9 @@ class Settings(BaseSettings):
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
     refresh_token_expire_days: int = 7
+    # The refresh cookie is Secure (HTTPS only) everywhere but local
+    # development; set REFRESH_COOKIE_SECURE to override.
+    refresh_cookie_secure: Optional[bool] = None
 
     # Email:
     smtp_host: str = Field(default="smtp.gmail.com")
@@ -307,6 +310,12 @@ class Settings(BaseSettings):
         default="http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:5173"
     )
     cors_allow_credentials: bool = True
+
+    @property
+    def refresh_cookie_is_secure(self) -> bool:
+        if self.refresh_cookie_secure is not None:
+            return self.refresh_cookie_secure
+        return self.environment.lower() not in {"development", "local", "docker", "test", "testing"}
 
     @property
     def cors_origins_list(self) -> List[str]:

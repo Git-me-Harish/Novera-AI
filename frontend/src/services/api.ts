@@ -2,8 +2,45 @@ import axios, { AxiosError, AxiosInstance, InternalAxiosRequestConfig } from 'ax
 import { apiBase } from '../utils/apiBase';
 
 const API_VERSION = '/api/v1';
-const ACCESS_TOKEN_KEY = 'access_token';
-const REFRESH_TOKEN_KEY = 'refresh_token';
+
+/*
+ * The session. The access token lives only in this tab's memory: page scripts
+ * never store it, so nothing persists it for another script to read. The
+ * refresh token is an HttpOnly cookie this code cannot see; each page load
+ * exchanges it for an access token (see refreshAccessToken).
+ */
+let accessToken: string | null = null;
+
+export function getAccessToken(): string | null {
+  return accessToken;
+}
+
+export function setAccessToken(token: string | null): void {
+  accessToken = token;
+}
+
+/*
+ * Whether this browser probably holds a session cookie (the cookie itself is
+ * unreadable). Not a secret and not trusted by anything: it only spares a
+ * signed-out page load a refresh request the server would refuse.
+ */
+const SESSION_HINT_KEY = 'novera:session';
+
+export function markSignedIn(): void {
+  localStorage.setItem(SESSION_HINT_KEY, '1');
+}
+
+export function mayHaveSession(): boolean {
+  return localStorage.getItem(SESSION_HINT_KEY) === '1';
+}
+
+// Versions before 6e.2 kept both tokens in localStorage: remove them.
+try {
+  localStorage.removeItem('access_token');
+  localStorage.removeItem('refresh_token');
+} catch {
+  // Storage unavailable (private mode): nothing was stored either.
+}
 
 /** Fired when the session cannot be refreshed; AuthContext listens and signs out. */
 export const AUTH_EXPIRED_EVENT = 'novera:auth-expired';
@@ -490,6 +527,9 @@ export const apiClient: AxiosInstance = axios.create({
   headers: { 'Content-Type': 'application/json' },
   // Answers can take a while; uploads set their own timeout.
   timeout: 60_000,
+  // Sign-in and sign-out set and delete the refresh cookie, also when the
+  // API is on another origin of the same site.
+  withCredentials: true,
 });
 const client = apiClient;
 
@@ -535,7 +575,7 @@ type TrackedRequest = InternalAxiosRequestConfig & { _retried?: boolean; _suppor
 client.interceptors.request.use((config: TrackedRequest) => {
   const support = getSupportSession();
   config._support = Boolean(support) && actsAsSupport(config.url);
-  const token = config._support ? support!.token : localStorage.getItem(ACCESS_TOKEN_KEY);
+  const token = config._support ? support!.token : accessToken;
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -574,24 +614,34 @@ export function endSupportSession(message?: string): void {
 
 let refreshInFlight: Promise<string | null> | null = null;
 
+/** Tabs share the refresh cookie; this lock makes them refresh one at a time. */
+const REFRESH_LOCK = 'novera-refresh';
+
+function oneTabAtATime<T>(task: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  // request() resolves to what the task resolves to (its typing nests the promise).
+  return locks?.request ? (locks.request(REFRESH_LOCK, task) as unknown as Promise<T>) : task();
+}
+
 /**
- * Exchange the refresh token for a new access token.
- * Single-flight: concurrent callers share one request, so a burst of 401s
- * triggers exactly one refresh instead of racing each other.
+ * Exchange the refresh cookie for a new access token (the server replaces the
+ * cookie too). Single-flight within the tab, and one tab at a time: a tab
+ * that waited sends the cookie the previous tab received, never a replaced
+ * one (which the server would take for a stolen copy and sign out).
+ * Resolves to null when there is no session.
  */
 export function refreshAccessToken(): Promise<string | null> {
+  if (!mayHaveSession()) return Promise.resolve(null);
   if (!refreshInFlight) {
-    refreshInFlight = (async () => {
-      const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
-      if (!refreshToken) return null;
+    refreshInFlight = oneTabAtATime(async () => {
       const acting = getActingOrganization();
       try {
-        const res = await axios.post<{ access_token: string; refresh_token?: string; organization_id?: string | null }>(
+        const res = await axios.post<{ access_token: string; organization_id?: string | null }>(
           `${apiBase}${API_VERSION}/auth/refresh`,
-          { refresh_token: refreshToken, organization_id: acting },
-          { timeout: 15_000 }
+          { organization_id: acting },
+          { timeout: 15_000, withCredentials: true }
         );
-        localStorage.setItem(ACCESS_TOKEN_KEY, res.data.access_token);
+        accessToken = res.data.access_token;
         // The server keeps the organization while the person may still act
         // there; otherwise it moves them to where they land.
         const now = res.data.organization_id ?? null;
@@ -599,25 +649,21 @@ export function refreshAccessToken(): Promise<string | null> {
           setActingOrganization(now);
           window.dispatchEvent(new Event(ORGANIZATION_CHANGED_EVENT));
         }
-        // Store a rotated refresh token if the server issues one.
-        if (res.data.refresh_token) {
-          localStorage.setItem(REFRESH_TOKEN_KEY, res.data.refresh_token);
-        }
         return res.data.access_token;
       } catch {
         return null;
-      } finally {
-        refreshInFlight = null;
       }
-    })();
+    }).finally(() => {
+      refreshInFlight = null;
+    });
   }
   return refreshInFlight;
 }
 
 export function clearSession(): void {
   // Only our own keys: other preferences in localStorage must survive sign-out.
-  localStorage.removeItem(ACCESS_TOKEN_KEY);
-  localStorage.removeItem(REFRESH_TOKEN_KEY);
+  accessToken = null;
+  localStorage.removeItem(SESSION_HINT_KEY);
   localStorage.removeItem(ACTING_ORGANIZATION_KEY);
   clearSupportSession();
 }
@@ -976,10 +1022,9 @@ class APIService {
     }
   }
 
-  async logout(refreshToken: string): Promise<void> {
-    await client.post('/auth/logout', {
-      refresh_token: refreshToken,
-    });
+  /** Sign out this browser: the server ends the session in the refresh cookie and deletes it. */
+  async logout(): Promise<void> {
+    await client.post('/auth/logout');
   }
 
   async getCurrentUser(): Promise<any> {

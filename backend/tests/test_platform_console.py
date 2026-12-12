@@ -404,7 +404,7 @@ async def test_deactivating_staff_ends_their_sessions(world, http):
     off = await http.post(f"{API}/platform/staff/{support.id}/deactivate", headers=bearer(owner))
     assert off.status_code == 200 and off.json()["is_active"] is False
     assert (await http.get(f"{API}/platform/organizations", headers=bearer(support))).status_code == 403
-    refreshed = await http.post(f"{API}/auth/refresh", json={"refresh_token": login.json()["refresh_token"]})
+    refreshed = await http.post(f"{API}/auth/refresh")  # with the session cookie from the login
     assert refreshed.status_code == 401
     on = await http.post(f"{API}/platform/staff/{support.id}/reactivate", headers=bearer(owner))
     assert on.json()["is_active"] is True

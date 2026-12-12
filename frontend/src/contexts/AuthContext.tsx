@@ -7,6 +7,7 @@ import {
   useEffect,
   ReactNode,
   useCallback,
+  useRef,
 } from 'react';
 import api, {
   ACTING_ORGANIZATION_KEY,
@@ -14,9 +15,12 @@ import api, {
   ORGANIZATION_CHANGED_EVENT,
   ORGANIZATION_UNAVAILABLE_EVENT,
   SUPPORT_ENDED_EVENT,
+  clearSession,
   clearSupportSession,
   getActingOrganization,
+  markSignedIn,
   refreshAccessToken,
+  setAccessToken,
   setActingOrganization,
   setSupportSession,
   type OrganizationSummary,
@@ -100,32 +104,27 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-// Token helpers
-
-function getAccessToken(): string | null {
-  return localStorage.getItem('access_token');
-}
-
-function getRefreshToken(): string | null {
-  return localStorage.getItem('refresh_token');
-}
-
-function setTokens(access: string, refresh?: string): void {
-  localStorage.setItem('access_token', access);
-  if (refresh) localStorage.setItem('refresh_token', refresh);
-}
-
-function clearTokens(): void {
-  localStorage.removeItem('access_token');
-  localStorage.removeItem('refresh_token');
-  setActingOrganization(null);
-}
-
-/** Start a session: keep its tokens and the organization it acts in. */
-function startSession(response: { access_token: string; refresh_token?: string | null; user: User }): User {
-  setTokens(response.access_token, response.refresh_token ?? undefined);
+/** Start a session: keep its access token (in memory) and the organization it acts in. */
+function startSession(response: { access_token: string; user: User }): User {
+  setAccessToken(response.access_token);
+  markSignedIn();
   setActingOrganization(response.user.organization?.id ?? null);
+  announce({ type: 'signed-in', userId: response.user.id });
   return response.user;
+}
+
+/*
+ * Tabs share the session cookie but not the access token. Signing in or out
+ * in one tab is announced so the others follow instead of acting for an
+ * account that is no longer signed in.
+ */
+type SessionMessage = { type: 'signed-in'; userId: string } | { type: 'signed-out' };
+
+const sessionChannel: BroadcastChannel | null =
+  typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('novera-session') : null;
+
+function announce(message: SessionMessage): void {
+  sessionChannel?.postMessage(message);
 }
 
 // A message to show after a full page load (e.g. why the organization changed).
@@ -137,22 +136,6 @@ function reloadWith(notice: string | null, path?: string): void {
   else window.location.reload();
 }
 
-// Decode the JWT exp claim without a library.Returns the expiry as a Unix timestamp (seconds), or 0 on failure.
-function getTokenExpiry(token: string): number {
-  try {
-    const payload = JSON.parse(atob(token.split('.')[1]));
-    return typeof payload.exp === 'number' ? payload.exp : 0;
-  } catch {
-    return 0;
-  }
-}
-
-function isTokenExpiringSoon(token: string, bufferSeconds = 300): boolean {
-  const exp = getTokenExpiry(token);
-  if (!exp) return true;
-  return Date.now() / 1000 + bufferSeconds > exp;
-}
-
 // Provider
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -160,21 +143,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Auth check on mount
 
+  // A page load starts with no access token: the session cookie, if any,
+  // buys one.
   const checkAuth = useCallback(async () => {
-    const token = getAccessToken();
-    if (!token) {
+    if (!(await refreshAccessToken())) {
+      clearSession();
+      setUser(null);
       setLoading(false);
       return;
-    }
-
-    // Proactively refresh if expiring within 5 minutes
-    if (isTokenExpiringSoon(token)) {
-      const refreshed = await refreshAccessToken();
-      if (!refreshed) {
-        clearTokens();
-        setLoading(false);
-        return;
-      }
     }
 
     try {
@@ -183,7 +159,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (userData.organization?.id && !getActingOrganization()) setActingOrganization(userData.organization.id);
       setUser(userData);
     } catch {
-      clearTokens();
+      clearSession();
     } finally {
       setLoading(false);
     }
@@ -219,6 +195,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     window.addEventListener(ORGANIZATION_CHANGED_EVENT, onChanged);
     return () => window.removeEventListener(ORGANIZATION_CHANGED_EVENT, onChanged);
   }, []);
+
+  // Another tab signed out, or signed in (perhaps as someone else): follow it.
+  const userRef = useRef<User | null>(null);
+  userRef.current = user;
+  useEffect(() => {
+    if (!sessionChannel) return;
+    const onMessage = (event: MessageEvent<SessionMessage>) => {
+      const message = event.data;
+      if (message?.type === 'signed-out') {
+        clearSession();
+        setUser(null);
+      } else if (message?.type === 'signed-in') {
+        if (!userRef.current) void checkAuth();
+        else if (userRef.current.id !== message.userId) window.location.reload();
+      }
+    };
+    sessionChannel.addEventListener('message', onMessage);
+    return () => sessionChannel.removeEventListener('message', onMessage);
+  }, [checkAuth]);
 
   // The API client refreshes on 401 (single-flight) and emits this event when
   // the session cannot be renewed; an interceptor on the global axios
@@ -307,28 +302,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async () => {
-    const refreshToken = getRefreshToken();
-    if (refreshToken) {
-      try {
-        await api.logout(refreshToken);
-      } catch {
-      }
+    try {
+      await api.logout();
+    } catch {
+      // Signed out here regardless; the session expires on its own.
     }
-    clearTokens();
-    clearSupportSession();
+    clearSession();
+    announce({ type: 'signed-out' });
     setUser(null);
   }, []);
 
   const switchOrganization = useCallback(async (organizationId: string) => {
     const response = await api.switchOrganization(organizationId);
-    localStorage.setItem('access_token', response.access_token);
+    // The page reloads: its next refresh asks for this organization.
     setActingOrganization(response.user.organization?.id ?? organizationId);
     window.location.assign('/chat');
   }, []);
 
   const joinInvitation = useCallback(async (token: string) => {
     const response = await api.acceptInvitationSignedIn(token);
-    localStorage.setItem('access_token', response.access_token);
     setActingOrganization(response.user.organization?.id ?? null);
     const name = response.user.organization?.display_name || response.user.organization?.name;
     reloadWith(name ? `You joined ${name}.` : null, '/chat');

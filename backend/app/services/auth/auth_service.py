@@ -5,10 +5,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple
 from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, update
 from loguru import logger
-import secrets
-from app.models.user import User, RefreshToken, PasswordResetToken, EmailVerificationToken
+from app.core.tokens import hash_token, new_token
+from app.models.user import User, PasswordResetToken, EmailVerificationToken
+from app.services.auth import sessions
 from app.services.email.email_service import email_service
 from app.services.tenancy import memberships
 
@@ -16,8 +17,6 @@ from app.core.security import (
     verify_password,
     get_password_hash,
     create_access_token,
-    create_refresh_token,
-    decode_token,
     validate_password_strength,
     validate_email
 )
@@ -223,11 +222,12 @@ class AuthService:
         ip_address: Optional[str] = None,
         organization_id: Optional[UUID] = None,
     ) -> dict:
-        """Access and refresh tokens for ``user``, acting in ``organization_id`` or where they land.
+        """An access token for ``user``, acting in ``organization_id`` or where they land, and a new session.
 
         The access token names the organization the person acts in; the
-        refresh token belongs to the account. The organization becomes the
-        one they land in next time.
+        session (``"session"``, an ``sessions.Issued`` the endpoint sets as
+        the refresh cookie) belongs to the account. The organization becomes
+        the one they land in next time.
         """
         acting, problem = await self.acting_organization(user, db, organization_id)
         if problem is not None:
@@ -235,31 +235,17 @@ class AuthService:
         if acting is not None:
             user.last_organization_id = acting
         access_token = self._access_token(user, acting)
-        
-        # Create refresh token
-        refresh_token_str = create_refresh_token(
-            data={"sub": str(user.id)}
-        )
-        
-        # Store refresh token in database
-        refresh_token = RefreshToken(
-            user_id=user.id,
-            token=refresh_token_str,
-            expires_at=datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_expire_days),
-            user_agent=user_agent,
-            ip_address=ip_address
-        )
-        
-        db.add(refresh_token)
+        session = sessions.start(db, user.id, user_agent=user_agent, ip_address=ip_address)
         await db.commit()
 
         from app.services.auth.principals import describe, resolve
 
         return {
             "access_token": access_token,
-            "refresh_token": refresh_token_str,
             "token_type": "bearer",
             "expires_in": settings.access_token_expire_minutes * 60,
+            # Not part of the response body: the endpoint puts it in the cookie.
+            "session": session,
             "user": await describe(db, await resolve(db, user, acting)),
         }
 
@@ -285,51 +271,31 @@ class AuthService:
         refresh_token_str: str,
         db: AsyncSession,
         organization_id: Optional[UUID] = None,
+        user_agent: Optional[str] = None,
+        ip_address: Optional[str] = None,
     ) -> Tuple[bool, Optional[dict], Optional[str]]:
-        """
-        Refresh access token using refresh token.
-        
-        Args:
-            refresh_token_str: Refresh token string
-            db: Database session
-            
-        Returns:
-            Tuple of (success, tokens_dict, error_message)
-        """
-        # Decode refresh token
-        payload = decode_token(refresh_token_str)
-        
-        if not payload or payload.get("type") != "refresh":
-            return False, None, "Invalid refresh token"
-        
-        # Get user_id from token
-        user_id = payload.get("sub")
-        if not user_id:
-            return False, None, "Invalid refresh token"
-        
-        # Check if refresh token exists in database
-        result = await db.execute(
-            select(RefreshToken).where(
-                RefreshToken.token == refresh_token_str,
-                RefreshToken.revoked == False
-            )
-        )
-        db_token = result.scalar_one_or_none()
-        
-        if not db_token:
-            return False, None, "Refresh token not found or revoked"
-        
-        # Check if token is expired
-        if db_token.expires_at < datetime.now(timezone.utc):
-            return False, None, "Refresh token expired"
-        
-        # Get user
-        result = await db.execute(
-            select(User).where(User.id == user_id)
-        )
-        user = result.scalar_one_or_none()
+        """A new access token for the session ``refresh_token_str`` belongs to, and the session's next token.
 
+        Returns (success, tokens, error). ``tokens["session"]`` is the
+        successor to set as the cookie, or None when the browser already
+        holds it (see ``sessions.GRACE``). Nothing is rotated when the refresh
+        is refused, except a reused token, whose whole session ends.
+        """
+        try:
+            refreshed = await sessions.rotate(db, refresh_token_str, user_agent=user_agent, ip_address=ip_address)
+        except sessions.RefreshRefused as exc:
+            if exc.reused:
+                from app.services.tenancy import audit
+
+                await audit.record_independent(
+                    audit.Action.SESSION_REUSE_DETECTED, outcome="failure",
+                    target_type="user", target_id=exc.user_id,
+                )
+            return False, None, str(exc)
+
+        user = (await db.execute(select(User).where(User.id == refreshed.user_id))).scalar_one_or_none()
         if not user or not user.is_active:
+            await db.rollback()
             return False, None, "User not found or inactive"
 
         # The organization the tab was acting in, if the person may still act
@@ -338,43 +304,19 @@ class AuthService:
         # outlive a suspension, deactivation or end date.
         acting, problem = await self.acting_organization(user, db, organization_id)
         if problem is not None:
+            await db.rollback()
             return False, None, problem
+        access_token = self._access_token(user, acting)
+        await db.commit()
 
         return True, {
-            "access_token": self._access_token(user, acting),
+            "access_token": access_token,
             "token_type": "bearer",
             "expires_in": settings.access_token_expire_minutes * 60,
             "organization_id": str(acting) if acting else None,
+            "session": refreshed.successor,
         }, None
-    
-    async def revoke_refresh_token(
-        self,
-        refresh_token_str: str,
-        db: AsyncSession
-    ) -> bool:
-        """
-        Revoke a refresh token (logout).
-        
-        Args:
-            refresh_token_str: Refresh token to revoke
-            db: Database session
-            
-        Returns:
-            True if revoked successfully
-        """
-        result = await db.execute(
-            select(RefreshToken).where(RefreshToken.token == refresh_token_str)
-        )
-        token = result.scalar_one_or_none()
-        
-        if token:
-            token.revoked = True
-            await db.commit()
-            logger.info(f"Refresh token revoked for user {token.user_id}")
-            return True
-        
-        return False
-    
+
     async def update_user_profile(
         self,
         user_id: UUID,
@@ -438,10 +380,13 @@ class AuthService:
         user_id: UUID,
         current_password: str,
         new_password: str,
-        db: AsyncSession
+        db: AsyncSession,
+        keep_session: Optional[UUID] = None,
     ) -> Tuple[bool, Optional[str]]:
         """
-        Change user password.
+        Change user password. Every other session of the account is signed
+        out; ``keep_session`` (the family of the session making the change)
+        stays signed in.
         
         Args:
             user_id: User ID
@@ -473,10 +418,11 @@ class AuthService:
         try:
             user.hashed_password = get_password_hash(new_password)
             user.updated_at = datetime.now(timezone.utc)
-            
+            await sessions.end_all(db, user.id, keep_family=keep_session)
+
             await db.commit()
-            
-            logger.info(f"Password changed for user {user.email}")
+
+            logger.info(f"Password changed for user {user.id}")
             
             return True, None
             
@@ -515,7 +461,7 @@ class AuthService:
             return False, "Account is deactivated"
 
         try:
-            reset_token = secrets.token_urlsafe(32)
+            reset_token = new_token()
             
             expires_at = datetime.now(timezone.utc) + timedelta(
                 minutes=settings.password_reset_token_expire_minutes
@@ -523,7 +469,7 @@ class AuthService:
 
             token_entry = PasswordResetToken(
                 user_id=user.id,
-                token=reset_token,
+                token_hash=hash_token(reset_token),
                 expires_at=expires_at,
                 ip_address=ip_address
             )
@@ -566,7 +512,7 @@ class AuthService:
         """
         result = await db.execute(
             select(PasswordResetToken).where(
-                PasswordResetToken.token == token,
+                PasswordResetToken.token_hash == hash_token(token),
                 PasswordResetToken.used == False
             )
         )
@@ -605,45 +551,48 @@ class AuthService:
         Returns:
             Tuple of (success, error_message)
         """
-        is_valid, user_id, error = await self.verify_reset_token(token, db)
-
-        if not is_valid:
-            return False, error
-
         is_strong, password_error = validate_password_strength(new_password)
         if not is_strong:
             return False, password_error
 
+        # Used up in the same statement that checks it, so two requests with
+        # the same link cannot both reset the password.
+        user_id = (await db.execute(
+            update(PasswordResetToken)
+            .where(PasswordResetToken.token_hash == hash_token(token),
+                   PasswordResetToken.used.is_(False),
+                   PasswordResetToken.expires_at > datetime.now(timezone.utc))
+            .values(used=True)
+            .returning(PasswordResetToken.user_id)
+        )).scalar_one_or_none()
+        if user_id is None:
+            await db.rollback()
+            return False, "Invalid or expired reset token"
+
+        user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+        if not user or not user.is_active:
+            await db.rollback()
+            return False, "User not found or inactive"
+
         try:
-            result = await db.execute(
-                select(User).where(User.id == user_id)
-            )
-            user = result.scalar_one_or_none()
-
-            if not user:
-                return False, "User not found"
-
             user.hashed_password = get_password_hash(new_password)
             user.updated_at = datetime.now(timezone.utc)
-
-            result = await db.execute(
-                select(PasswordResetToken).where(
-                    PasswordResetToken.token == token
-                )
+            # Whoever knew the old password is signed out everywhere, and the
+            # account's other reset links stop working.
+            await sessions.end_all(db, user.id)
+            await db.execute(
+                update(PasswordResetToken)
+                .where(PasswordResetToken.user_id == user.id, PasswordResetToken.used.is_(False))
+                .values(used=True)
             )
-            reset_token = result.scalar_one_or_none()
-
-            if reset_token:
-                reset_token.used = True
-
             await db.commit()
 
-            logger.info(f"Password reset successful for user {user.email}")
+            logger.info(f"Password reset successful for user {user.id}")
             return True, None
 
         except Exception as e:
             await db.rollback()
-            logger.error(f"Password reset failed: {str(e)}")
+            logger.error(f"Password reset failed: {type(e).__name__}")
             return False, "Password reset failed. Please try again."
 
     async def send_verification_email(
@@ -669,7 +618,7 @@ class AuthService:
         """
         try:
             # Generate verification token
-            verification_token = secrets.token_urlsafe(32)
+            verification_token = new_token()
             
             # Token expires in 24 hours
             expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
@@ -677,7 +626,7 @@ class AuthService:
             # Store token in database
             token_entry = EmailVerificationToken(
                 user_id=user_id,
-                token=verification_token,
+                token_hash=hash_token(verification_token),
                 expires_at=expires_at,
                 ip_address=ip_address
             )
@@ -722,9 +671,9 @@ class AuthService:
         # Get verification token from database
         result = await db.execute(
             select(EmailVerificationToken).where(
-                EmailVerificationToken.token == token,
+                EmailVerificationToken.token_hash == hash_token(token),
                 EmailVerificationToken.used == False
-            )
+            ).with_for_update()
         )
         verification_token = result.scalar_one_or_none()
 

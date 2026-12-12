@@ -119,11 +119,12 @@ ROUTE_POLICIES: dict[str, RoutePolicy] = {
     f"POST {V1}/auth/invitations/accept-signed-in": _account(),
     f"POST {V1}/auth/login": _public(),
     f"POST {V1}/auth/refresh": _public(),
+    # Signs out the session in the refresh cookie; works after the access token has expired.
+    f"POST {V1}/auth/logout": _public(),
     f"POST {V1}/auth/forgot-password": _public(),
     f"POST {V1}/auth/verify-reset-token": _public(),
     f"POST {V1}/auth/reset-password": _public(),
     f"POST {V1}/auth/verify-email": _public(),
-    f"POST {V1}/auth/logout": _account(),
     f"GET {V1}/auth/me": _account(),
     f"PUT {V1}/auth/profile": _account(),
     f"GET {V1}/auth/organizations": _account(),
