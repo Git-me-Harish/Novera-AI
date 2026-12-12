@@ -92,4 +92,6 @@ jobs:
           path: |
             frontend/e2e/.report
             frontend/e2e/.results
+          # Both folders start with a dot, which upload-artifact skips by default.
+          include-hidden-files: true
           retention-days: 7
