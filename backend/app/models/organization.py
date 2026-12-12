@@ -37,7 +37,12 @@ class Organization(Base):
     updated_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow)
     created_by = Column(UUID(as_uuid=True), nullable=True)
     
-    users = relationship("User", back_populates="organization", cascade="all, delete-orphan")
+    # Accounts created in this organization (legacy users.organization_id).
+    # Deleting the organization never deletes them through the ORM: an
+    # account may belong to other organizations (organization_memberships);
+    # app.services.tenancy.lifecycle removes the ones left with none.
+    users = relationship("User", back_populates="organization", foreign_keys="User.organization_id",
+                         passive_deletes=True)
     documents = relationship("Document", back_populates="organization", cascade="all, delete-orphan")
     customization = relationship("OrganizationCustomization", back_populates="organization", uselist=False)
     

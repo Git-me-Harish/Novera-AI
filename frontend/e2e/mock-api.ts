@@ -7,7 +7,7 @@
 import type { Page, Route } from '@playwright/test';
 import {
   AI_PROVIDERS, AI_SETTINGS, ANSWER, AUDIT, CHUNKS, CONVERSATIONS, DOCUMENTS, INVITATIONS, MEMBERS, MESSAGES,
-  ORG_ID, SOURCES, SUPPORT_PERMISSIONS, USAGE, USERS, customization, GROUNDED,
+  MEMBER_PERMISSIONS, ORG_ID, ORGANIZATIONS, OTHER_ORG_ID, SOURCES, SUPPORT_PERMISSIONS, USAGE, USERS, customization, GROUNDED,
 } from './fixtures';
 import { evaluationState, handleEvaluation, type EvalMockState } from './mock-evaluation';
 import { SUPPORT_TOKEN, handlePlatform, handleSupportAccess, platformPermissions, platformState, type PlatformMockState } from './mock-platform';
@@ -34,7 +34,15 @@ export interface MockOptions {
   transcript?: string | 'unavailable';
   /** Start with no answer keys. */
   evaluationEmpty?: boolean;
+  /** The person also belongs to Riverside Credit (as a member), so the switcher shows. */
+  twoOrganizations?: boolean;
+  /** The organization the session acts in can no longer be used (from the start). */
+  membershipEnded?: boolean;
+  /** GET /auth/invitations/:token describes an invitation to the signed-in person's existing account. */
+  invitationToExistingAccount?: boolean;
 }
+
+const ENDED = { code: 'membership_ended', message: 'Your access to Acme Lending was deactivated' };
 
 export const FOLLOW_UPS = ['What happens if a member misses two meetings?', 'Who approves a group loan above the branch limit?'];
 
@@ -54,6 +62,12 @@ export interface MockState {
   documents: typeof DOCUMENTS;
   evaluation: EvalMockState;
   platform: PlatformMockState;
+  /** The organization the session acts in (staff: null). */
+  acting: string | null;
+  /** Set to end the person's membership in the organization they act in, mid-session. */
+  membershipEnded: boolean;
+  /** Organizations joined through an invitation accepted while signed in. */
+  joined: string[];
 }
 
 // A JWT-shaped token with a far-future expiry (the app reads only ``exp``).
@@ -76,6 +90,33 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     documents: options.empty ? [] : structuredClone(DOCUMENTS),
     evaluation: evaluationState(options.evaluationEmpty),
     platform: platformState(USERS.platform.id, platformRoles),
+    acting: options.role === 'platform' ? null : ORG_ID,
+    membershipEnded: Boolean(options.membershipEnded),
+    joined: [],
+  };
+
+  // Like /auth/me: the account, with the organization it acts in and the
+  // role and permissions of its membership there.
+  const memberships = () => {
+    if (options.role === 'platform') return [];
+    const own = [{ ...ORGANIZATIONS.acme, role: user.role }];
+    if (options.twoOrganizations || state.joined.includes(OTHER_ORG_ID)) own.push({ ...ORGANIZATIONS.river, role: 'user' });
+    return own;
+  };
+  const view = () => {
+    if (options.role === 'platform') return { ...user, organization: null, organizations: [], organization_problem: null };
+    const usable = memberships().filter((m) => !(state.membershipEnded && m.id === ORG_ID));
+    const acting = usable.find((m) => m.id === state.acting);
+    if (!acting) {
+      return { ...user, role: null, organization_id: null, organization: null, organizations: usable.map(({ role: _r, ...o }) => o),
+        organization_problem: ENDED, permissions: ['account.self'] };
+    }
+    const { role, ...organization } = acting;
+    return {
+      ...user, role, organization_id: organization.id, organization, organization_problem: null,
+      organizations: usable.map(({ role: _r, ...o }) => o),
+      permissions: role === user.role ? user.permissions : MEMBER_PERMISSIONS,
+    };
   };
 
   if (!options.signedOut) {
@@ -119,12 +160,30 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     }
 
     // ── auth ──
-    if (key === 'GET /auth/me') return options.signedOut ? json(route, { detail: 'Not authenticated' }, 401) : json(route, user);
+    if (key === 'GET /auth/me') return options.signedOut ? json(route, { detail: 'Not authenticated' }, 401) : json(route, view());
+    if (key === 'GET /auth/organizations') return json(route, { items: view().organizations, current: state.acting });
+    if (key === 'POST /auth/switch-organization') {
+      const wanted = body().organization_id;
+      if (!view().organizations.some((o: { id: string }) => o.id === wanted)) {
+        return json(route, { detail: 'You are not a member of this organization' }, 403);
+      }
+      state.acting = wanted;
+      return json(route, { access_token: FAKE_TOKEN, token_type: 'bearer', expires_in: 1800, user: view() });
+    }
+    if (key === 'POST /auth/invitations/accept-signed-in') {
+      state.joined.push(OTHER_ORG_ID);
+      state.acting = OTHER_ORG_ID;
+      return json(route, { access_token: FAKE_TOKEN, token_type: 'bearer', expires_in: 1800, user: view() });
+    }
+    // Inside the organization: refused once the membership there has ended.
+    if (state.membershipEnded && state.acting === ORG_ID && !path.startsWith('/auth/') && !path.startsWith('/customization/')) {
+      return json(route, { detail: ENDED.message, code: ENDED.code }, 403);
+    }
     if (key === 'GET /auth/registration-mode') return json(route, { mode: options.registrationMode ?? 'invite_only' });
     if (key === 'POST /auth/login') {
       const { email, password } = body();
       if (password === 'wrong-password') return json(route, { detail: 'Incorrect email or password' }, 401);
-      return json(route, { access_token: FAKE_TOKEN, refresh_token: FAKE_TOKEN, user: { ...user, email } });
+      return json(route, { access_token: FAKE_TOKEN, refresh_token: FAKE_TOKEN, user: { ...view(), email } });
     }
     if (key === 'POST /auth/logout') return json(route, { message: 'ok' });
     if (key === 'POST /auth/forgot-password') return json(route, { message: 'If the account exists, an email was sent.' });
@@ -133,10 +192,15 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     if (key === 'POST /auth/verify-reset-token') return json(route, { valid: true, email: 'maya.rao@acme.example' });
     if (key === 'POST /auth/reset-password') return json(route, { message: 'Password reset successfully' });
     if (key === 'POST /auth/verify-email') return json(route, { message: 'Email verified successfully' });
-    if (key === 'POST /auth/register') return json(route, { access_token: FAKE_TOKEN, refresh_token: FAKE_TOKEN, user });
+    if (key === 'POST /auth/register') return json(route, { access_token: FAKE_TOKEN, refresh_token: FAKE_TOKEN, user: view() });
     if (key === 'POST /auth/invitations/accept') return json(route, { access_token: FAKE_TOKEN, refresh_token: FAKE_TOKEN, user: USERS.member });
     if (/^GET \/auth\/invitations\/[^/]+$/.test(key)) {
-      return json(route, { email: 'new.analyst@acme.example', role: 'user', organization: 'Acme Lending', expires_at: '2026-11-26T10:00:00.000Z' });
+      if (options.invitationToExistingAccount) {
+        return json(route, { email: user.email, role: 'user', organization: ORGANIZATIONS.river.display_name,
+          expires_at: '2026-11-26T10:00:00.000Z', access_until: '2027-03-31T23:59:59.000Z', existing_account: true });
+      }
+      return json(route, { email: 'new.analyst@acme.example', role: 'user', organization: 'Acme Lending',
+        expires_at: '2026-11-26T10:00:00.000Z', access_until: null, existing_account: false });
     }
 
     // ── appearance ──

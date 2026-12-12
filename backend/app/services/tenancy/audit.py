@@ -36,6 +36,7 @@ from starlette.requests import Request
 
 from app.core.net import client_ip
 from app.models.tenancy import AuditEvent
+from app.models.user import User
 
 
 class Action:
@@ -119,14 +120,18 @@ def _build(
     subject_organization_id: Any = None,
     platform: bool = False,
 ) -> AuditEvent:
-    if organization_id is None and actor is not None and not platform:
+    # Where the actor acts comes from a principal (or its snapshot). A bare
+    # account belongs to no single organization: its legacy organization and
+    # role columns are not read, so callers name the organization themselves.
+    bare_account = isinstance(actor, User) and not actor.is_platform()
+    if organization_id is None and actor is not None and not platform and not bare_account:
         organization_id = getattr(actor, "organization_id", None)
     return AuditEvent(
         organization_id=organization_id,
         subject_organization_id=subject_organization_id,
         actor_user_id=getattr(actor, "id", None),
         actor_email=getattr(actor, "email", None),
-        actor_role=getattr(actor, "role", None),
+        actor_role=None if bare_account else getattr(actor, "role", None),
         action=action,
         outcome=outcome,
         target_type=target_type,
@@ -144,9 +149,16 @@ def snapshot(user: Any) -> SimpleNamespace:
     Take it BEFORE rolling back: a rollback expires ORM objects, and reading
     them afterwards on an async session fails, losing the audit event.
     """
-    return SimpleNamespace(id=user.id, email=user.email, role=user.role,
-                           organization_id=user.organization_id,
+    bare_account = isinstance(user, User) and not user.is_platform()
+    return SimpleNamespace(id=user.id, email=user.email, role=None if bare_account else user.role,
+                           organization_id=None if bare_account else user.organization_id,
                            support_grant_id=getattr(user, "support_grant_id", None))
+
+
+def acting(user: User, organization_id: Any, role: Optional[str]) -> SimpleNamespace:
+    """An actor for events recorded before a principal exists (sign-in, joining): the account acting in ``organization_id`` as ``role``."""
+    return SimpleNamespace(id=user.id, email=user.email, role=role, organization_id=organization_id,
+                           support_grant_id=None)
 
 
 def _events(action: str, kwargs: dict[str, Any]) -> list[AuditEvent]:

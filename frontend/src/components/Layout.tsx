@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { Activity, Bot, ChevronsLeft, ChevronsRight, ClipboardCheck, FileText, History, LayoutGrid, LifeBuoy, LogOut, Menu as MenuIcon, MessageSquare, Monitor, Moon, Palette, Pin, Plus, ScrollText, Search, Sun, User, Users, X } from 'lucide-react';
+import { Activity, Bot, Building2, ChevronsLeft, ChevronsRight, ClipboardCheck, FileText, History, LayoutGrid, LifeBuoy, LogOut, Menu as MenuIcon, MessageSquare, Monitor, Moon, Palette, Pin, Plus, ScrollText, Search, Sun, User, Users, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useAppearance, type ModePreference } from '../contexts/AppearanceContext';
 import { useConversation } from '../contexts/ConversationContext';
+import { errorMessage } from '../services/api';
+import { toast } from '../utils/toast';
 import { Wordmark } from './brand/Wordmark';
 import CommandPalette from './common/CommandPalette';
 import SupportBanner from './support/SupportBanner';
@@ -344,15 +346,29 @@ const MODES: { id: ModePreference; label: string; icon: ReactNode }[] = [
 ];
 
 export function AccountMenu({ collapsed, profilePath = '/profile' }: { collapsed: boolean; profilePath?: string }) {
-  const { user, logout, isSupport } = useAuth();
+  const { user, logout, isSupport, switchOrganization } = useAuth();
   const { darkAvailable, preference, setPreference } = useAppearance();
   const navigate = useNavigate();
   if (!user) return null;
   const name = user.full_name || user.username;
+  // The switcher appears once someone belongs to more than one organization.
+  const organizations = isSupport ? [] : user.organizations ?? [];
+  const current = user.organization;
+  const switchTo = (id: string) => {
+    switchOrganization(id).catch((err) => toast.error(errorMessage(err, 'Could not switch organization')));
+  };
 
   const items: MenuItem[] = [
+    ...(organizations.length > 1
+      ? organizations.map((org) => ({
+          label: org.display_name || org.name,
+          icon: <Building2 className="h-4 w-4" />,
+          checked: org.id === current?.id,
+          onSelect: () => { if (org.id !== current?.id) switchTo(org.id); },
+        }))
+      : []),
     // A support session changes nothing on the staff account; its profile waits in the console.
-    ...(isSupport ? [] : [{ label: 'Profile & security', icon: <User className="h-4 w-4" />, onSelect: () => navigate(profilePath) }]),
+    ...(isSupport ? [] : [{ label: 'Profile & security', icon: <User className="h-4 w-4" />, onSelect: () => navigate(profilePath), separated: organizations.length > 1 }]),
     ...(darkAvailable
       ? MODES.map((m, i) => ({ label: m.label, icon: m.icon, checked: preference === m.id, onSelect: () => setPreference(m.id), separated: i === 0 }))
       : []),
@@ -378,7 +394,9 @@ export function AccountMenu({ collapsed, profilePath = '/profile' }: { collapsed
           {!collapsed && (
             <span className="min-w-0 flex-1">
               <span className="block truncate text-caption font-medium text-ink">{name}</span>
-              <span className="block truncate text-micro text-ink-muted">{user.email}</span>
+              <span className="block truncate text-micro text-ink-muted">
+                {organizations.length > 1 && current ? current.display_name || current.name : user.email}
+              </span>
             </span>
           )}
         </button>

@@ -216,7 +216,7 @@ async def test_members_are_listed_by_identity_only(world, http):
     items = response.json()["items"]
     assert items[0]["role"] == "org_admin", "owners are listed first"
     assert {key for item in items for key in item} == {
-        "id", "email", "full_name", "role", "is_active", "created_at", "last_login"}
+        "id", "email", "full_name", "role", "is_active", "access_until", "created_at", "last_login"}
 
 
 # ── organization lifecycle ─────────────────────────────────────────────────

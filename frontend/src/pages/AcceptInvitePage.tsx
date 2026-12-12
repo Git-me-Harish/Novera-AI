@@ -18,7 +18,7 @@ export default function AcceptInvitePage() {
   const [params] = useSearchParams();
   const token = params.get('token') ?? '';
   const navigate = useNavigate();
-  const { acceptInvitation } = useAuth();
+  const { acceptInvitation, joinInvitation, logout, user, loading } = useAuth();
 
   const [preview, setPreview] = useState<InvitationPreview | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -44,7 +44,55 @@ export default function AcceptInvitePage() {
       </AuthLayout>
     );
   }
-  if (!preview) return <PageLoader />;
+  if (!preview || loading) return <PageLoader />;
+
+  const until = preview.access_until
+    ? ` Your access ends on ${new Date(preview.access_until).toLocaleDateString()}.`
+    : '';
+  const subtitle = (
+    <>You were invited as <strong className="text-ink">{ROLE_LABELS[preview.role] ?? preview.role}</strong> with <strong className="text-ink">{preview.email}</strong>.</>
+  );
+  const footer = <>This invitation expires on {new Date(preview.expires_at).toLocaleDateString()}.{until}</>;
+
+  // The address already has an account: it joins by signing in as itself,
+  // never by creating a second account or setting a password here.
+  if (preview.existing_account) {
+    const signedInAs = user?.email?.toLowerCase();
+    const join = async () => {
+      setError(null);
+      setSubmitting(true);
+      try {
+        await joinInvitation(token);
+      } catch (err) {
+        setError(errorMessage(err, 'Could not accept the invitation'));
+        setSubmitting(false);
+      }
+    };
+    return (
+      <AuthLayout title={`Join ${preview.organization}`} subtitle={subtitle} footer={footer}>
+        <div className="space-y-5">
+          {error && <Notice tone="error">{error}</Notice>}
+          {!user ? (
+            <>
+              <p className="text-body text-ink-muted">{preview.email} already has a Novera account. Sign in to accept the invitation.</p>
+              <Button block onClick={() => navigate('/login', { state: { from: { pathname: '/accept-invite', search: `?token=${encodeURIComponent(token)}` } } })}>
+                Sign in to accept
+              </Button>
+            </>
+          ) : signedInAs === preview.email.toLowerCase() ? (
+            <Button block loading={submitting} onClick={() => void join()}>Join {preview.organization}</Button>
+          ) : (
+            <>
+              <p className="text-body text-ink-muted">
+                You are signed in as {user.email}. Sign out, then sign in as {preview.email} to accept.
+              </p>
+              <Button block variant="outline" onClick={() => void logout()}>Sign out</Button>
+            </>
+          )}
+        </div>
+      </AuthLayout>
+    );
+  }
 
   const set = (key: keyof typeof form) => (event: { target: { value: string } }) =>
     setForm({ ...form, [key]: event.target.value });
@@ -67,11 +115,7 @@ export default function AcceptInvitePage() {
   };
 
   return (
-    <AuthLayout
-      title={`Join ${preview.organization}`}
-      subtitle={<>You were invited as <strong className="text-ink">{ROLE_LABELS[preview.role] ?? preview.role}</strong> with <strong className="text-ink">{preview.email}</strong>.</>}
-      footer={<>This invitation expires on {new Date(preview.expires_at).toLocaleDateString()}.</>}
-    >
+    <AuthLayout title={`Join ${preview.organization}`} subtitle={subtitle} footer={footer}>
       <form onSubmit={submit} className="space-y-5" noValidate>
         {error && <Notice tone="error">{error}</Notice>}
         <Field label="Username">

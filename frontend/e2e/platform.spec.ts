@@ -207,6 +207,8 @@ test('an auditor reads organizations and the audit log but cannot change anythin
   await mockApi(page, { role: 'platform', platformRoles: ['platform_auditor'] });
   await page.goto('/chat');
   await expect(page).toHaveURL(/\/platform$/);
+  // Wait for the console itself: the redirect remounts the layout and its menu button.
+  await expect(page.getByRole('heading', { name: 'Overview', level: 1 })).toBeVisible();
   const nav = await sections(page);
   await expect(nav.getByRole('link', { name: 'Audit log' })).toBeVisible();
   await page.goto('/platform/organizations');

@@ -101,7 +101,7 @@ export default function UserManagement() {
     setWorking(true);
     try {
       await api.updateUser(member.id, { is_active: active });
-      toast.success(active ? `${member.email} reactivated` : `${member.email} deactivated and signed out`);
+      toast.success(active ? `${member.email} reactivated` : `${member.email} deactivated`);
       setConfirm(null);
       load();
     } catch (err) {
@@ -114,12 +114,14 @@ export default function UserManagement() {
   const remove = async (member: AdminUser) => {
     setWorking(true);
     try {
-      await api.deleteUser(member.id);
-      toast.success(`${member.email} deleted`);
+      const { account_deleted } = await api.deleteUser(member.id);
+      toast.success(account_deleted
+        ? `${member.email} removed and their account deleted`
+        : `${member.email} removed from the organization`);
       setConfirm(null);
       load();
     } catch (err) {
-      toast.error(errorMessage(err, 'Could not delete the member'));
+      toast.error(errorMessage(err, 'Could not remove the member'));
     } finally {
       setWorking(false);
     }
@@ -132,7 +134,7 @@ export default function UserManagement() {
       items.push(member.is_active
         ? { label: 'Deactivate', icon: <UserX className="h-4 w-4" />, onSelect: () => setConfirm({ kind: 'deactivate', member }) }
         : { label: 'Reactivate', icon: <UserCheck className="h-4 w-4" />, onSelect: () => setActive(member, true) });
-      items.push({ label: 'Delete', icon: <Trash2 className="h-4 w-4" />, danger: true, onSelect: () => setConfirm({ kind: 'delete', member }) });
+      items.push({ label: 'Remove from organization', icon: <Trash2 className="h-4 w-4" />, danger: true, onSelect: () => setConfirm({ kind: 'delete', member }) });
     }
     return items;
   };
@@ -217,6 +219,11 @@ export default function UserManagement() {
                       </div>
                       <div className="hidden flex-wrap justify-end gap-1.5 sm:flex">
                         {!m.is_active && <Badge tone="error">Deactivated</Badge>}
+                        {m.is_active && m.access_until && (
+                          new Date(m.access_until) <= new Date()
+                            ? <Badge tone="error">Access ended</Badge>
+                            : <Badge tone="outline">Until {new Date(m.access_until).toLocaleDateString()}</Badge>
+                        )}
                         {!m.is_verified && <Badge tone="warning">Unverified</Badge>}
                         <Badge tone={m.role === 'user' ? 'neutral' : 'info'}>{ROLE_LABEL[m.role] ?? m.role}</Badge>
                       </div>
@@ -253,17 +260,17 @@ export default function UserManagement() {
         onClose={() => !working && setConfirm(null)}
         dismissible={!working}
         size="sm"
-        title={confirm?.kind === 'delete' ? 'Delete member?' : 'Deactivate member?'}
+        title={confirm?.kind === 'delete' ? 'Remove member?' : 'Deactivate member?'}
         description={
           confirm?.kind === 'delete'
-            ? `${confirm.member.email} loses access and their conversations are removed. Documents they uploaded stay. This cannot be undone.`
-            : confirm ? `${confirm.member.email} is signed out everywhere and cannot sign in until reactivated. Nothing is deleted.` : undefined
+            ? `${confirm.member.email} leaves the organization and their conversations here are removed. Documents they uploaded stay. Their account is deleted only if this is their only organization. This cannot be undone.`
+            : confirm ? `${confirm.member.email} can no longer use this organization until reactivated. Their other organizations, if any, are not affected. Nothing is deleted.` : undefined
         }
         footer={
           <>
             <Button variant="ghost" onClick={() => setConfirm(null)} disabled={working}>Cancel</Button>
             {confirm?.kind === 'delete' ? (
-              <Button variant="danger" loading={working} onClick={() => remove(confirm.member)}>Delete</Button>
+              <Button variant="danger" loading={working} onClick={() => remove(confirm.member)}>Remove</Button>
             ) : (
               <Button variant="danger" loading={working} onClick={() => confirm && setActive(confirm.member, false)}>Deactivate</Button>
             )}

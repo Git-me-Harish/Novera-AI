@@ -7,6 +7,7 @@ import { passwordProblem } from '../../utils/password';
 import { Button, Field, Input, Modal, Notice, Select } from '../../ui';
 import { toast } from '../../utils/toast';
 import { ROLE_HINT, ROLE_LABEL, grantableRoles, type Role } from './roles';
+import { ACCESS_UNTIL_HINT, accessUntilFromDay, earliestDay } from './accessUntil';
 
 const USERNAME = /^\S{3,50}$/; // server: 3–50 characters
 
@@ -17,7 +18,7 @@ const USERNAME = /^\S{3,50}$/; // server: 3–50 characters
 export default function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
   const { user } = useAuth();
   const roles = grantableRoles(user);
-  const [form, setForm] = useState({ email: '', username: '', full_name: '', password: '', role: 'user' as Role });
+  const [form, setForm] = useState({ email: '', username: '', full_name: '', password: '', role: 'user' as Role, until: '' });
   const [submitted, setSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +44,7 @@ export default function CreateUserModal({ onClose, onCreated }: { onClose: () =>
         password: form.password,
         role: form.role,
         is_active: true,
+        access_until: accessUntilFromDay(form.until),
       });
       toast.success(`${form.email.trim()} can now sign in`);
       onCreated();
@@ -87,6 +89,9 @@ export default function CreateUserModal({ onClose, onCreated }: { onClose: () =>
             </Select>
           </Field>
         </div>
+        <Field label="Access until" optional hint={ACCESS_UNTIL_HINT}>
+          <Input type="date" value={form.until} min={earliestDay()} onChange={(e) => set('until')(e.target.value)} />
+        </Field>
         <Field label="Temporary password" error={submitted ? problems.password ?? undefined : undefined}>
           <PasswordInput value={form.password} onChange={(e) => set('password')(e.target.value)} autoComplete="new-password" />
         </Field>

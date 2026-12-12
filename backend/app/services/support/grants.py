@@ -48,9 +48,10 @@ from app.core.principal import Principal, SupportContext
 from app.core.security import create_support_token
 from app.models.organization import Organization
 from app.models.support import SupportGrant
+from app.models.tenancy import OrganizationMembership
 from app.models.user import User
 from app.services.platform import staff
-from app.services.tenancy import audit
+from app.services.tenancy import audit, memberships
 from app.services.tenancy.audit import Action
 
 OWNER = "org_admin"
@@ -363,8 +364,10 @@ async def resolve(db: AsyncSession, user: User, grant_id: UUID, organization_id:
 
 async def owner_emails(db: AsyncSession, organization_id: UUID) -> list[str]:
     return list((await db.execute(
-        select(User.email).where(User.organization_id == organization_id, User.role == OWNER,
-                                 User.is_active.is_(True))
+        select(User.email)
+        .join(OrganizationMembership, OrganizationMembership.user_id == User.id)
+        .where(OrganizationMembership.organization_id == organization_id, OrganizationMembership.role == OWNER,
+               memberships.usable_clause(), User.is_active.is_(True))
     )).scalars().all())
 
 

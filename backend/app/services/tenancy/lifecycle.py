@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from loguru import logger
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 
@@ -19,8 +19,9 @@ from app.db.row_security import system_scope
 from app.models.document import Chunk, Document
 from app.models.organization import Organization
 from app.core.principal import Principal
+from app.models.tenancy import OrganizationMembership
 from app.models.user import RefreshToken, User
-from app.services.tenancy import audit
+from app.services.tenancy import audit, memberships
 from app.services.tenancy.audit import Action
 
 
@@ -44,10 +45,12 @@ async def suspend(db: AsyncSession, org: Organization, *, actor: Principal, reas
     org.suspended_at = datetime.now(timezone.utc)
     org.suspended_reason = reason
     org.updated_at = org.suspended_at
-    # Refresh tokens are re-checked anyway; revoking them makes the lockout
-    # survive a later reactivation of a compromised tenant.
-    member_ids = select(User.id).where(User.organization_id == org.id)
-    await db.execute(update(RefreshToken).where(RefreshToken.user_id.in_(member_ids)).values(revoked=True))
+    # Every request re-checks the organization, so members are locked out at
+    # once. Sessions of people who belong only here are also revoked, so the
+    # lockout survives a later reactivation of a compromised tenant; people
+    # who belong to other organizations too keep working there.
+    await db.execute(update(RefreshToken).where(RefreshToken.user_id.in_(memberships.sole_members(org.id)))
+                     .values(revoked=True))
     audit.record_staff_action(db, Action.ORG_SUSPENDED, actor=actor, organization_id=org.id,
                  target_type="organization", target_id=org.id, details={"reason": reason},
                  request=request)
@@ -76,7 +79,11 @@ async def reactivate(db: AsyncSession, org: Organization, *, actor: Principal,
 
 async def delete_permanently(db: AsyncSession, org: Organization, *, actor: Principal, confirm_name: str,
                              request: Optional[Request] = None) -> dict[str, int]:
-    """Remove the organization, its users, documents, chunks, conversations and files."""
+    """Remove the organization, its documents, chunks, conversations, files and memberships.
+
+    Accounts whose only organization this was are deleted with it; people
+    who belong to other organizations keep their accounts there.
+    """
     if org.is_active:
         raise LifecycleError("Suspend the organization before deleting it")
     if confirm_name != org.name:
@@ -95,9 +102,11 @@ async def delete_permanently(db: AsyncSession, org: Organization, *, actor: Prin
         if doc_ids:
             await db.execute(delete(Chunk).where(Chunk.document_id.in_(doc_ids)))
             await db.execute(delete(Document).where(Document.id.in_(doc_ids)))
-    member_ids = [uid for (uid,) in (await db.execute(
-        select(User.id).where(User.organization_id == org.id)
-    )).all()]
+    member_ids = [uid for (uid,) in (await db.execute(memberships.sole_members(org.id))).all()]
+    members = (await db.execute(
+        select(func.count()).select_from(OrganizationMembership)
+        .where(OrganizationMembership.organization_id == org.id)
+    )).scalar_one()
 
     if member_ids:
         await db.execute(delete(RefreshToken).where(RefreshToken.user_id.in_(member_ids)))
@@ -107,7 +116,8 @@ async def delete_permanently(db: AsyncSession, org: Organization, *, actor: Prin
     # Recorded only in the platform log: the organization's own log goes with it.
     audit.record_staff_action(db, Action.ORG_DELETED, actor=actor, organization_id=org_id, tell_organization=False,
                  target_type="organization", target_id=org_id,
-                 details={"name": org_name, "users": len(member_ids), "documents": len(doc_ids)},
+                 details={"name": org_name, "users": members, "accounts_deleted": len(member_ids),
+                          "documents": len(doc_ids)},
                  request=request)
     await db.commit()
     _invalidate_caches(org_id)

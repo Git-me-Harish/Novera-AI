@@ -4,6 +4,7 @@ import { Building2, ShieldAlert } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { PLATFORM_PROFILE, platformHome } from './platform/PlatformLayout';
 import { EmptyState, PageLoader } from '../ui';
+import OrganizationUnavailable from './OrganizationUnavailable';
 
 // Pages a support session has no access to: its home is the organization's administration.
 const SUPPORT_ELSEWHERE = /^\/(?:$|chat|conversations|profile)/;
@@ -34,7 +35,7 @@ export default function ProtectedRoute({ children, adminOnly = false, area = 'wo
   adminOnly?: boolean;
   area?: 'workspace' | 'platform';
 }) {
-  const { isAuthenticated, isAdmin, isPlatform, isSupport, can, loading } = useAuth();
+  const { user, isAuthenticated, isAdmin, isPlatform, isSupport, can, loading } = useAuth();
   const location = useLocation();
 
   if (loading) return <PageLoader />;
@@ -57,6 +58,11 @@ export default function ProtectedRoute({ children, adminOnly = false, area = 'wo
 
   if (isPlatform) {
     return <Navigate to={location.pathname === '/profile' ? PLATFORM_PROFILE : platformHome(can)} replace />;
+  }
+  // The organization the session acts in can no longer be used: nothing of
+  // the workspace renders (its pages would only be refused).
+  if (user?.organization_problem && !isSupport) {
+    return <OrganizationUnavailable />;
   }
   if (adminOnly && !isAdmin) {
     return (

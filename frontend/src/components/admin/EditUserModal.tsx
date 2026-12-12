@@ -4,8 +4,13 @@ import { useAuth } from '../../contexts/AuthContext';
 import { Button, Field, Input, Modal, Notice, Select } from '../../ui';
 import { toast } from '../../utils/toast';
 import { ROLE_HINT, ROLE_LABEL, canManage, grantableRoles, type Role } from './roles';
+import { ACCESS_UNTIL_HINT, accessUntilFromDay, dayFromAccessUntil } from './accessUntil';
 
-/** Name, role and email-verified flag. Status and deletion live in the row menu. */
+/**
+ * Name, role, email-verified flag and the end of their access. Status and
+ * removal live in the row menu. Name and verification belong to the account:
+ * the server refuses them for someone who also belongs to another organization.
+ */
 export default function EditUserModal({ member, onClose, onSaved }: { member: AdminUser; onClose: () => void; onSaved: () => void }) {
   const { user } = useAuth();
   const manageable = canManage(user, member);
@@ -13,13 +18,15 @@ export default function EditUserModal({ member, onClose, onSaved }: { member: Ad
   const [fullName, setFullName] = useState(member.full_name ?? '');
   const [role, setRole] = useState(member.role as Role);
   const [verified, setVerified] = useState(member.is_verified);
+  const [until, setUntil] = useState(dayFromAccessUntil(member.access_until));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const changes: { full_name?: string; role?: string; is_verified?: boolean } = {};
+  const changes: { full_name?: string; role?: string; is_verified?: boolean; access_until?: string | null } = {};
   if (fullName.trim() !== (member.full_name ?? '')) changes.full_name = fullName.trim();
   if (manageable && role !== member.role) changes.role = role;
   if (manageable && verified !== member.is_verified) changes.is_verified = verified;
+  if (manageable && until !== dayFromAccessUntil(member.access_until)) changes.access_until = accessUntilFromDay(until);
   const dirty = Object.keys(changes).length > 0;
 
   const submit = async (event: FormEvent) => {
@@ -64,6 +71,9 @@ export default function EditUserModal({ member, onClose, onSaved }: { member: Ad
               <Select value={role} onChange={(e) => setRole(e.target.value as Role)}>
                 {roles.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
               </Select>
+            </Field>
+            <Field label="Access until" optional hint={ACCESS_UNTIL_HINT}>
+              <Input type="date" value={until} onChange={(e) => setUntil(e.target.value)} />
             </Field>
             <label className="flex items-start gap-3 text-caption text-ink">
               <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[rgb(var(--c-primary))]" checked={verified} onChange={(e) => setVerified(e.target.checked)} />

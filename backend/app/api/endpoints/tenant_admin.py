@@ -64,6 +64,8 @@ async def organization_usage(
 class InvitationCreate(BaseModel):
     email: EmailStr
     role: str = Field("user", pattern="^(user|admin|org_admin)$")
+    # Optional end of the membership the invitation grants.
+    access_until: Optional[datetime] = None
 
 
 @router.post("/organization/invitations", status_code=status.HTTP_201_CREATED)
@@ -79,7 +81,8 @@ async def create_invitation(
         raise HTTPException(status.HTTP_409_CONFLICT, "The organization is suspended")
     try:
         invitation, token = await invitations.create(
-            db, actor=user, organization_id=org.id, email=body.email, role=body.role
+            db, actor=user, organization_id=org.id, email=body.email, role=body.role,
+            access_until=body.access_until,
         )
     except RoleChangeDenied as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc))
@@ -169,7 +172,7 @@ async def resend_invitation(
     if old.revoked_at is None:
         old.revoked_at = datetime.now(old.expires_at.tzinfo)
         await db.flush()
-    return await create_invitation(InvitationCreate(email=old.email, role=old.role), request,
+    return await create_invitation(InvitationCreate(email=old.email, role=old.role, access_until=old.access_until), request,
                                    None, db, user)
 
 

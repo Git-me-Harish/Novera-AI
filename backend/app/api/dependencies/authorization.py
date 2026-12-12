@@ -7,13 +7,16 @@ before every route's own dependencies. It looks the matched route up in
 * the route has no entry (fail closed: a route nobody classified is refused);
 * the route needs a signed-in person and the token is missing or invalid;
 * the caller lacks the route's permission;
-* a tenant route is called by someone who acts in no organization;
+* a tenant route is called by someone who acts in no organization, or
+  whose membership of the organization their token names is no longer
+  usable (refused with ``membership_ended`` or ``organization_suspended``);
 * a platform route is called by anyone but Novera's staff;
 * a support session calls anything but its organization's routes and
   ``GET /auth/me``, or its grant no longer allows it to act.
 
 The caller is resolved once into a ``Principal`` (``app.core.principal``):
-the organization the request acts in, the role held there and the
+the organization the request acts in (the one its access token names, if
+the caller's membership there is usable), the role held there and the
 permissions that follow, or, for staff, their platform roles. A support
 session (a support token from ``POST /platform/support-grants/{id}/session``)
 resolves to the organization of its grant with the grant's permissions only,
@@ -25,7 +28,7 @@ organization, so row-level security (``app.db.row_security``) shows it only
 that organization's rows. Handlers still scope every query to the caller's
 organization as well; this check decides whether they run at all. Neither
 trusts an organization id sent by the client: the organization always comes
-from the signed-in account.
+from the signed-in account and its membership.
 """
 from __future__ import annotations
 
@@ -75,6 +78,10 @@ def check_route_policy(request: Request, principal: Principal) -> None:
     policy = _policy(request)
     if policy is None or policy.access is rp.Access.PUBLIC:
         return
+    if policy.access in NEEDS_ORGANIZATION and principal.organization_problem is not None:
+        # Say why (deactivated, ended, suspended) so the app can offer another organization.
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail=principal.organization_problem.as_detail())
     if not principal.can(policy.permission):
         raise _forbidden("You do not have permission to do this")
     if policy.access in NEEDS_ORGANIZATION and principal.organization_id is None:
@@ -83,9 +90,13 @@ def check_route_policy(request: Request, principal: Principal) -> None:
         raise _forbidden("You do not have permission to do this")
 
 
-async def admit(request: Request, user: User, db: AsyncSession) -> Principal:
-    """Refuse or admit ``user``; once admitted, the session sees only their organization's rows."""
-    principal = await principals.resolve(db, user)
+async def admit(request: Request, user: User, db: AsyncSession, organization_id: Any = None) -> Principal:
+    """Refuse or admit ``user`` acting in ``organization_id`` (from their token); once admitted, the session sees only that organization's rows."""
+    return await admit_principal(request, await principals.resolve(db, user, organization_id), db)
+
+
+async def admit_principal(request: Request, principal: Principal, db: AsyncSession) -> Principal:
+    """Refuse or admit an already resolved principal and bind the session to its organization."""
     check_route_policy(request, principal)
     request.state.principal = principal
     if principal.organization_id is not None:
@@ -138,7 +149,7 @@ async def enforce_route_policy(
         await admit_support(request, payload, db)
         return
     user = await get_current_user(request, credentials, db)
-    await admit(request, user, db)
+    await admit(request, user, db, (payload or {}).get("organization_id"))
 
 
 def tenant_of(principal: Principal) -> UUID:
@@ -148,4 +159,4 @@ def tenant_of(principal: Principal) -> UUID:
     return principal.organization_id
 
 
-__all__ = ["SUPPORT_SESSION_ENDED", "admit", "admit_support", "check_route_policy", "enforce_route_policy", "tenant_of"]
+__all__ = ["SUPPORT_SESSION_ENDED", "admit", "admit_principal", "admit_support", "check_route_policy", "enforce_route_policy", "tenant_of"]

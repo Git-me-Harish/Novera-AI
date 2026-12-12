@@ -116,17 +116,20 @@ export function EmptyState({
   children,
   action,
   className,
+  titleAs: Title = 'p',
 }: {
   icon?: ReactNode;
   title: ReactNode;
   children?: ReactNode;
   action?: ReactNode;
   className?: string;
+  /** The page's heading when the empty state is the whole page. */
+  titleAs?: 'p' | 'h1' | 'h2';
 }) {
   return (
     <div className={cn('flex flex-col items-center rounded-lg bg-surface px-6 py-14 text-center sm:py-20', className)}>
       {icon && <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-full bg-canvas text-ink" aria-hidden>{icon}</div>}
-      <p className="font-display text-heading-md text-ink">{title}</p>
+      <Title className="font-display text-heading-md text-ink">{title}</Title>
       {children && <p className="mt-2 max-w-md text-body text-ink-muted text-pretty">{children}</p>}
       {action && <div className="mt-6 flex flex-wrap justify-center gap-2">{action}</div>}
     </div>

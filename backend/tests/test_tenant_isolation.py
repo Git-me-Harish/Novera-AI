@@ -33,6 +33,7 @@ from sqlalchemy import text
 from app.api import route_policy as rp
 from app.db.row_security import system_session
 from app.db.session import AsyncSessionLocal, engine
+from app.services.auth.auth_service import auth_service
 from tests import canary
 from tests.canary import bearer, leaked, snapshot
 
@@ -88,10 +89,13 @@ REQUESTS = {
     f"POST {rp.V1}/evaluation/sets/{{set_id}}/cases": {"json": {"category": "fact", "question": "Planted?"}},
     f"PATCH {rp.V1}/evaluation/cases/{{case_id}}": {"json": {"question": "Taken over?"}},
     f"POST {rp.V1}/organization/support-access/{{grant_id}}/approve": {"json": {"level": "edit", "hours": 4}},
+    f"POST {rp.V1}/auth/switch-organization": {"json": {"organization_id": "{organization_id}"}},
+    f"POST {rp.V1}/auth/invitations/accept-signed-in": {"json": {"token": "not-an-invitation-" + "x" * 32}},
 }
 
 # Routes that carry a foreign id in the body rather than the path.
-BODY_IDS = {f"POST {rp.V1}/chunks/batch-edit", f"POST {rp.V1}/chat", f"POST {rp.V1}/chat/conversations/bulk-delete"}
+BODY_IDS = {f"POST {rp.V1}/chunks/batch-edit", f"POST {rp.V1}/chat", f"POST {rp.V1}/chat/conversations/bulk-delete",
+            f"POST {rp.V1}/auth/switch-organization"}
 
 
 def _fill(value, ids: dict):
@@ -244,11 +248,26 @@ async def test_tenant_owners_cannot_use_platform_routes(world, http):
 
 
 async def test_a_suspended_organization_is_locked_out(world, http):
-    keys = sorted(set(NON_PUBLIC) - set(_keys(rp.Access.DEVELOPMENT)))
+    # Everything inside the organization is refused, saying why. Account routes
+    # stay open (a person may belong to other organizations) but touch nothing
+    # of the organization's, and nobody can sign in or switch into it.
+    keys = sorted(set(NON_PUBLIC) - set(_keys(rp.Access.DEVELOPMENT, rp.Access.ACCOUNT)))
     before = await snapshot(world.cobalt.org.id)
     for person in (world.cobalt.owner, world.cobalt.member):
-        wrong = await _refusals(http, keys, bearer(person), world.cobalt.ids, {403})
+        headers = bearer(person, world.cobalt.org.id)
+        wrong = await _refusals(http, keys, headers, world.cobalt.ids, {403})
         assert not wrong, "\n".join(wrong)
+        tenant = await http.get(f"{rp.V1}/documents", headers=headers)
+        assert tenant.json()["code"] == "organization_suspended", tenant.text
+        me = (await http.get(f"{rp.V1}/auth/me", headers=headers)).json()
+        assert me["organization"] is None and me["organizations"] == []
+        assert me["organization_problem"]["code"] == "organization_suspended"
+        switch = await http.post(f"{rp.V1}/auth/switch-organization", headers=headers,
+                                 json={"organization_id": str(world.cobalt.org.id)})
+        assert switch.status_code == 403, switch.text
+        async with system_session("test: sign-in into a suspended organization") as db:
+            signed_in, _, error = await auth_service.authenticate_user(person.email, canary.PASSWORD, db)
+        assert not signed_in and "suspended" in error
     assert await snapshot(world.cobalt.org.id) == before
 
 

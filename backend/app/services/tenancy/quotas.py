@@ -16,8 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.document import Document
 from app.models.organization import Organization
-from app.models.tenancy import OrganizationInvitation
-from app.models.user import User
+from app.models.tenancy import OrganizationInvitation, OrganizationMembership
+from app.services.tenancy import memberships
 
 GB = 1024 ** 3
 
@@ -54,9 +54,10 @@ async def lock_organization(db: AsyncSession, organization_id: UUID) -> Organiza
 
 
 async def usage(db: AsyncSession, organization_id: UUID) -> dict[str, int]:
+    # A seat is a usable membership: active and not past its end date.
     users = (await db.execute(
-        select(func.count()).select_from(User)
-        .where(User.organization_id == organization_id, User.is_active.is_(True))
+        select(func.count()).select_from(OrganizationMembership)
+        .where(OrganizationMembership.organization_id == organization_id, memberships.usable_clause())
     )).scalar_one()
     pending_invitations = (await db.execute(
         select(func.count()).select_from(OrganizationInvitation).where(

@@ -36,7 +36,7 @@ from app.models.evaluation import EvalCase, EvalSet
 from app.models.organization import Organization
 from app.models.platform import PlatformRoleAssignment
 from app.models.support import SupportGrant
-from app.models.tenancy import OrganizationInvitation
+from app.models.tenancy import OrganizationInvitation, OrganizationMembership
 from app.models.user import User
 
 PASSWORD = "Canary-Tenant-Passw0rd!"
@@ -50,12 +50,18 @@ def _password_hash() -> str:
     return _HASH
 
 
-def bearer(user: User) -> dict:
+def bearer(user: User, organization_id: UUID | None = None) -> dict:
+    """An access token for ``user`` acting in ``organization_id`` (default: the organization they were created in)."""
+    acting = organization_id or user.organization_id
     token = create_access_token(data={
-        "sub": str(user.id), "email": user.email, "role": user.role,
-        "organization_id": str(user.organization_id) if user.organization_id else None,
+        "sub": str(user.id), "email": user.email,
+        "organization_id": str(acting) if acting else None,
     })
     return {"Authorization": f"Bearer {token}"}
+
+
+def membership(user: User, org_id: UUID, role: str, **fields) -> OrganizationMembership:
+    return OrganizationMembership(id=uuid4(), organization_id=org_id, user_id=user.id, role=role, **fields)
 
 
 @dataclass
@@ -160,7 +166,9 @@ def _tenant(name: str, tag: str, axis: int, files: Path, *, active: bool = True)
         "invitation_id": invitation.id, "user_id": member.id, "grant_id": grant.id,
     }
     # Insert order follows the foreign keys.
-    rows = [[org], [owner, member], [document, eval_set, conversation, invitation, grant],
+    rows = [[org], [owner, member],
+            [membership(owner, org.id, "org_admin"), membership(member, org.id, "user"),
+             document, eval_set, conversation, invitation, grant],
             [chunk, case, *messages]]
     return tenant, rows
 
@@ -194,7 +202,8 @@ _BY_ORG = [
 async def destroy_world(world: SimpleNamespace) -> None:
     orgs = [str(t.org.id) for t in world.tenants]
     async with system_session("test: remove the canary organizations") as db:
-        users = "SELECT id FROM users WHERE organization_id = ANY(CAST(:orgs AS uuid[]))"
+        users = ("SELECT id FROM users WHERE organization_id = ANY(CAST(:orgs AS uuid[])) OR id IN "
+                 "(SELECT user_id FROM organization_memberships WHERE organization_id = ANY(CAST(:orgs AS uuid[])))")
         docs = "SELECT id FROM documents WHERE organization_id = ANY(CAST(:orgs AS uuid[]))"
         for sql in (
             f"DELETE FROM refresh_tokens WHERE user_id IN ({users})",
@@ -206,7 +215,7 @@ async def destroy_world(world: SimpleNamespace) -> None:
             f"DELETE FROM chunk_edit_history WHERE document_id IN ({docs})",
             f"DELETE FROM chunks WHERE document_id IN ({docs})",
             "DELETE FROM documents WHERE organization_id = ANY(CAST(:orgs AS uuid[]))",
-            "DELETE FROM users WHERE organization_id = ANY(CAST(:orgs AS uuid[]))",
+            f"DELETE FROM users WHERE id IN ({users})",
             "DELETE FROM organizations WHERE id = ANY(CAST(:orgs AS uuid[]))",
             "DELETE FROM users WHERE id = :platform",
         ):
@@ -217,7 +226,8 @@ async def destroy_world(world: SimpleNamespace) -> None:
 # Every table that holds an organization's data, and how its rows are found.
 _OWNED = {
     "organizations": "id = :org",
-    "users": "organization_id = :org",
+    "organization_memberships": "organization_id = :org",
+    "users": "id IN (SELECT user_id FROM organization_memberships WHERE organization_id = :org)",
     "documents": "organization_id = :org",
     "chunks": "organization_id = :org",
     "chunk_edit_history": "document_id IN (SELECT id FROM documents WHERE organization_id = :org)",
@@ -230,8 +240,8 @@ _OWNED = {
     "response_cache_entries": "organization_id = :org",
     "audit_events": "organization_id = :org",
     "support_grants": "organization_id = :org",
-    "refresh_tokens": "user_id IN (SELECT id FROM users WHERE organization_id = :org)",
-    "password_reset_tokens": "user_id IN (SELECT id FROM users WHERE organization_id = :org)",
+    "refresh_tokens": "user_id IN (SELECT user_id FROM organization_memberships WHERE organization_id = :org)",
+    "password_reset_tokens": "user_id IN (SELECT user_id FROM organization_memberships WHERE organization_id = :org)",
 }
 
 

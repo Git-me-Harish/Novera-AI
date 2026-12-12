@@ -9,11 +9,17 @@ import {
   useCallback,
 } from 'react';
 import api, {
+  ACTING_ORGANIZATION_KEY,
   AUTH_EXPIRED_EVENT,
+  ORGANIZATION_CHANGED_EVENT,
+  ORGANIZATION_UNAVAILABLE_EVENT,
   SUPPORT_ENDED_EVENT,
   clearSupportSession,
+  getActingOrganization,
   refreshAccessToken,
+  setActingOrganization,
   setSupportSession,
+  type OrganizationSummary,
 } from '../services/api';
 import platformApi from '../services/platform';
 import { toast } from '../utils/toast';
@@ -24,13 +30,20 @@ export interface User {
   username: string;
   full_name: string | null;
   avatar_url: string | null;
-  role: string;
+  /** The role in the organization acted in (staff: 'platform'); null when none can be used. */
+  role: string | null;
   is_active: boolean;
   is_verified: boolean;
   preferences: Record<string, unknown>;
   metadata: Record<string, unknown>;
   created_at?: string;
   organization_id?: string | null;
+  /** The organization this session acts in. */
+  organization?: OrganizationSummary | null;
+  /** Every organization the person may act in (for the switcher). */
+  organizations?: OrganizationSummary[];
+  /** Why the organization the session names cannot be used (membership ended, organization suspended). */
+  organization_problem?: { code: string; message: string } | null;
   /** What this account may do (app.core.permissions). The server checks every request anyway. */
   permissions?: string[];
   /** Novera staff only: platform_owner, platform_operator, platform_support, platform_auditor. */
@@ -76,6 +89,13 @@ interface AuthContextType {
   endSupport: () => void;
   /** Does the signed-in account hold this permission? */
   can: (permission: string) => boolean;
+  /**
+   * Act in another of the person's organizations. A full page load, so
+   * nothing loaded from the previous organization stays in memory.
+   */
+  switchOrganization: (organizationId: string) => Promise<void>;
+  /** Accept an invitation sent to the signed-in account's address, then act in that organization. */
+  joinInvitation: (token: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -98,6 +118,23 @@ function setTokens(access: string, refresh?: string): void {
 function clearTokens(): void {
   localStorage.removeItem('access_token');
   localStorage.removeItem('refresh_token');
+  setActingOrganization(null);
+}
+
+/** Start a session: keep its tokens and the organization it acts in. */
+function startSession(response: { access_token: string; refresh_token?: string | null; user: User }): User {
+  setTokens(response.access_token, response.refresh_token ?? undefined);
+  setActingOrganization(response.user.organization?.id ?? null);
+  return response.user;
+}
+
+// A message to show after a full page load (e.g. why the organization changed).
+const NOTICE_KEY = 'novera:notice';
+
+function reloadWith(notice: string | null, path?: string): void {
+  if (notice) sessionStorage.setItem(NOTICE_KEY, notice);
+  if (path) window.location.assign(path);
+  else window.location.reload();
 }
 
 // Decode the JWT exp claim without a library.Returns the expiry as a Unix timestamp (seconds), or 0 on failure.
@@ -141,8 +178,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     try {
-      const userData = await api.getCurrentUser();
-      setUser(userData as User);
+      const userData = (await api.getCurrentUser()) as User;
+      // Sessions from before memberships carry no organization key yet.
+      if (userData.organization?.id && !getActingOrganization()) setActingOrganization(userData.organization.id);
+      setUser(userData);
     } catch {
       clearTokens();
     } finally {
@@ -153,6 +192,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     checkAuth();
   }, [checkAuth]);
+
+  useEffect(() => {
+    const notice = sessionStorage.getItem(NOTICE_KEY);
+    if (notice) {
+      sessionStorage.removeItem(NOTICE_KEY);
+      toast.info(notice);
+    }
+  }, []);
+
+  // Another tab switched organization (or signed out): the tokens are shared,
+  // so this tab now acts there too. Reload rather than show one
+  // organization's pages with another's data.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== ACTING_ORGANIZATION_KEY || event.newValue === event.oldValue) return;
+      if (event.newValue) reloadWith(null, '/chat');
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  // A refresh moved the session elsewhere: the organization it acted in can no longer be used.
+  useEffect(() => {
+    const onChanged = () => reloadWith('Your access to that organization has ended. You are now in another of your organizations.', '/chat');
+    window.addEventListener(ORGANIZATION_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(ORGANIZATION_CHANGED_EVENT, onChanged);
+  }, []);
 
   // The API client refreshes on 401 (single-flight) and emits this event when
   // the session cannot be renewed; an interceptor on the global axios
@@ -182,6 +248,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener(SUPPORT_ENDED_EVENT, onEnded);
   }, [reloadUser]);
 
+  // The organization this session acts in can no longer be used (membership
+  // ended, organization suspended). The account reloads with the reason and
+  // the organizations still open, and the workspace shows them.
+  useEffect(() => {
+    const onUnavailable = () => void reloadUser();
+    window.addEventListener(ORGANIZATION_UNAVAILABLE_EVENT, onUnavailable);
+    return () => window.removeEventListener(ORGANIZATION_UNAVAILABLE_EVENT, onUnavailable);
+  }, [reloadUser]);
+
   const startSupport = useCallback(async (grantId: string) => {
     const session = await platformApi.startSupportSession(grantId);
     setSupportSession({
@@ -206,8 +281,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Auth actions
   const login = useCallback(async (email: string, password: string) => {
     const response = await api.login(email, password);
-    setTokens(response.access_token, response.refresh_token ?? undefined);
-    setUser(response.user as User);
+    setUser(startSession(response));
   }, []);
 
   const register = useCallback(
@@ -219,8 +293,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       organizationName?: string
     ) => {
       const response = await api.register(email, username, password, fullName, organizationName);
-      setTokens(response.access_token, response.refresh_token ?? undefined);
-      setUser(response.user as User);
+      setUser(startSession(response));
     },
     []
   );
@@ -228,8 +301,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const acceptInvitation = useCallback(
     async (token: string, username: string, password: string, fullName?: string) => {
       const response = await api.acceptInvitation({ token, username, password, full_name: fullName });
-      setTokens(response.access_token, response.refresh_token ?? undefined);
-      setUser(response.user as User);
+      setUser(startSession(response));
     },
     []
   );
@@ -245,6 +317,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearTokens();
     clearSupportSession();
     setUser(null);
+  }, []);
+
+  const switchOrganization = useCallback(async (organizationId: string) => {
+    const response = await api.switchOrganization(organizationId);
+    localStorage.setItem('access_token', response.access_token);
+    setActingOrganization(response.user.organization?.id ?? organizationId);
+    window.location.assign('/chat');
+  }, []);
+
+  const joinInvitation = useCallback(async (token: string) => {
+    const response = await api.acceptInvitationSignedIn(token);
+    localStorage.setItem('access_token', response.access_token);
+    setActingOrganization(response.user.organization?.id ?? null);
+    const name = response.user.organization?.display_name || response.user.organization?.name;
+    reloadWith(name ? `You joined ${name}.` : null, '/chat');
   }, []);
 
   const updateProfile = useCallback(async (data: Partial<User>) => {
@@ -275,6 +362,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     startSupport,
     endSupport,
     can: (permission: string) => Boolean(user?.permissions?.includes(permission)),
+    switchOrganization,
+    joinInvitation,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -9,6 +9,31 @@ const REFRESH_TOKEN_KEY = 'refresh_token';
 export const AUTH_EXPIRED_EVENT = 'novera:auth-expired';
 /** Fired when a support session can no longer act (revoked, expired, suspended). */
 export const SUPPORT_ENDED_EVENT = 'novera:support-ended';
+/**
+ * Fired when the organization this tab acts in can no longer be used
+ * (membership deactivated or ended, organization suspended). The detail is
+ * the server's message; AuthContext reloads the account to show why.
+ */
+export const ORGANIZATION_UNAVAILABLE_EVENT = 'novera:organization-unavailable';
+/** Fired when a refresh moved the session to another organization (the old one is no longer usable). */
+export const ORGANIZATION_CHANGED_EVENT = 'novera:organization-changed';
+/** Server codes for a request the acting organization can no longer make. */
+export const ORGANIZATION_PROBLEMS = ['membership_ended', 'organization_suspended'] as const;
+
+/*
+ * The organization the session acts in. Shared by every tab (like the
+ * tokens), so a switch in one tab is seen by the others, which reload.
+ */
+export const ACTING_ORGANIZATION_KEY = 'novera:organization';
+
+export function getActingOrganization(): string | null {
+  return localStorage.getItem(ACTING_ORGANIZATION_KEY);
+}
+
+export function setActingOrganization(organizationId: string | null | undefined): void {
+  if (organizationId) localStorage.setItem(ACTING_ORGANIZATION_KEY, organizationId);
+  else localStorage.removeItem(ACTING_ORGANIZATION_KEY);
+}
 
 /* ── Chat history ─────────────────────────────────────────────────────────── */
 
@@ -85,6 +110,7 @@ export interface Invitation {
   accepted_at: string | null;
   revoked_at: string | null;
   invited_by: string | null;
+  access_until?: string | null;
 }
 
 export interface CreatedInvitation extends Invitation {
@@ -98,6 +124,17 @@ export interface InvitationPreview {
   role: InvitableRole;
   organization: string;
   expires_at: string;
+  /** When their access to the organization ends, if it does. */
+  access_until: string | null;
+  /** The address already has an account: accept by signing in, not by creating one. */
+  existing_account: boolean;
+}
+
+export interface OrganizationSummary {
+  id: string;
+  name: string;
+  display_name: string | null;
+  role?: string;
 }
 
 export interface QuotaEntry {
@@ -336,6 +373,8 @@ export interface AdminUser {
   created_at: string;
   last_login: string | null;
   document_count: number;
+  /** When their access to this organization ends, if it does. */
+  access_until?: string | null;
 }
 
 export interface UserStats {
@@ -545,13 +584,21 @@ export function refreshAccessToken(): Promise<string | null> {
     refreshInFlight = (async () => {
       const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
       if (!refreshToken) return null;
+      const acting = getActingOrganization();
       try {
-        const res = await axios.post<{ access_token: string; refresh_token?: string }>(
+        const res = await axios.post<{ access_token: string; refresh_token?: string; organization_id?: string | null }>(
           `${apiBase}${API_VERSION}/auth/refresh`,
-          { refresh_token: refreshToken },
+          { refresh_token: refreshToken, organization_id: acting },
           { timeout: 15_000 }
         );
         localStorage.setItem(ACCESS_TOKEN_KEY, res.data.access_token);
+        // The server keeps the organization while the person may still act
+        // there; otherwise it moves them to where they land.
+        const now = res.data.organization_id ?? null;
+        if (acting && now !== acting) {
+          setActingOrganization(now);
+          window.dispatchEvent(new Event(ORGANIZATION_CHANGED_EVENT));
+        }
         // Store a rotated refresh token if the server issues one.
         if (res.data.refresh_token) {
           localStorage.setItem(REFRESH_TOKEN_KEY, res.data.refresh_token);
@@ -571,6 +618,7 @@ export function clearSession(): void {
   // Only our own keys: other preferences in localStorage must survive sign-out.
   localStorage.removeItem(ACCESS_TOKEN_KEY);
   localStorage.removeItem(REFRESH_TOKEN_KEY);
+  localStorage.removeItem(ACTING_ORGANIZATION_KEY);
   clearSupportSession();
 }
 
@@ -603,6 +651,10 @@ client.interceptors.response.use(
       }
       clearSession();
       window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+    }
+    const refusal = error.response?.data as { code?: string; detail?: string } | undefined;
+    if (error.response?.status === 403 && ORGANIZATION_PROBLEMS.includes(refusal?.code as never)) {
+      window.dispatchEvent(new CustomEvent(ORGANIZATION_UNAVAILABLE_EVENT, { detail: refusal?.detail }));
     }
     return Promise.reject(error);
   }
@@ -935,6 +987,12 @@ class APIService {
     return response.data;
   }
 
+  /** A new access token acting in another of the person's organizations. */
+  async switchOrganization(organizationId: string): Promise<{ access_token: string; user: any }> {
+    const response = await client.post('/auth/switch-organization', { organization_id: organizationId });
+    return response.data;
+  }
+
   async updateProfile(data: {
     full_name?: string;
     avatar_url?: string;
@@ -1037,6 +1095,7 @@ class APIService {
     full_name?: string;
     role: string;
     is_active: boolean;
+    access_until?: string | null;
   }): Promise<any> {
     const response = await client.post('/admin/users', data);
     return response.data;
@@ -1054,14 +1113,17 @@ class APIService {
       role?: string;
       is_active?: boolean;
       is_verified?: boolean;
+      access_until?: string | null;
     }
   ): Promise<any> {
     const response = await client.put(`/admin/users/${userId}`, data);
     return response.data;
   }
 
-  async deleteUser(userId: string): Promise<void> {
-    await client.delete(`/admin/users/${userId}`);
+  /** Remove someone from the organization; their account goes too only if it was their only one. */
+  async deleteUser(userId: string): Promise<{ account_deleted: boolean }> {
+    const response = await client.delete<{ account_deleted: boolean }>(`/admin/users/${userId}`);
+    return response.data;
   }
 
   async resetUserPassword(userId: string, newPassword: string): Promise<void> {
@@ -1232,6 +1294,12 @@ class APIService {
     return response.data;
   }
 
+  /** Someone already signed in accepts an invitation sent to their address; returns a token acting there. */
+  async acceptInvitationSignedIn(token: string): Promise<{ access_token: string; user: any }> {
+    const response = await client.post('/auth/invitations/accept-signed-in', { token });
+    return response.data;
+  }
+
   async listInvitations(status?: Invitation['status']): Promise<Invitation[]> {
     const response = await client.get<{ items: Invitation[] }>('/organization/invitations', {
       params: { status },
@@ -1239,8 +1307,14 @@ class APIService {
     return response.data.items;
   }
 
-  async createInvitation(email: string, role: InvitableRole = 'user'): Promise<CreatedInvitation> {
-    const response = await client.post<CreatedInvitation>('/organization/invitations', { email, role });
+  async createInvitation(
+    email: string,
+    role: InvitableRole = 'user',
+    accessUntil?: string | null,
+  ): Promise<CreatedInvitation> {
+    const response = await client.post<CreatedInvitation>('/organization/invitations', {
+      email, role, access_until: accessUntil || null,
+    });
     return response.data;
   }
 

@@ -29,12 +29,18 @@ from sqlalchemy import func, select
 
 
 async def _reviewer(db, organization_id: UUID, email: str):
+    from app.models.tenancy import OrganizationMembership
     from app.models.user import User
+    from app.services.tenancy import memberships
 
     user = (await db.execute(
-        select(User).where(User.organization_id == organization_id, func.lower(User.email) == email.strip().lower())
+        select(User)
+        .join(OrganizationMembership, OrganizationMembership.user_id == User.id)
+        .where(OrganizationMembership.organization_id == organization_id,
+               OrganizationMembership.role.in_(("org_admin", "admin")), memberships.usable_clause(),
+               func.lower(User.email) == email.strip().lower())
     )).scalar_one_or_none()
-    if user is None or not user.is_admin():
+    if user is None:
         raise SystemExit("--reviewer must be an administrator of that organization")
     return user
 

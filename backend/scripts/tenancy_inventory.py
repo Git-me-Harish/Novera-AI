@@ -38,10 +38,14 @@ from uuid import UUID
 from sqlalchemy import text
 
 # Every check returns one number: how many rows break the rule. All should be 0.
+#
+# Since memberships (20261213_memberships) a person may belong to several
+# organizations and keeps their account when they leave one, so who uploaded,
+# edited or invited is history, not a rule: those are not checked. What must
+# hold is that live data owned by a person (conversations) belongs to a
+# current member. On an older schema the membership checks report that the
+# table is missing.
 CONSISTENCY_CHECKS = {
-    "documents_uploaded_by_someone_in_another_org": """
-        SELECT count(*) FROM documents d JOIN users u ON u.id = d.uploaded_by
-        WHERE u.organization_id IS DISTINCT FROM d.organization_id""",
     "documents_whose_uploader_is_gone": """
         SELECT count(*) FROM documents d LEFT JOIN users u ON u.id = d.uploaded_by
         WHERE u.id IS NULL""",
@@ -52,12 +56,13 @@ CONSISTENCY_CHECKS = {
         WHERE c.id IS NOT NULL AND c.document_id <> h.document_id""",
     "chunk_edits_whose_chunk_is_gone": """
         SELECT count(*) FROM chunk_edit_history h LEFT JOIN chunks c ON c.id = h.chunk_id WHERE c.id IS NULL""",
-    "chunk_edits_by_someone_in_another_org": """
-        SELECT count(*) FROM chunk_edit_history h JOIN documents d ON d.id = h.document_id
-        JOIN users u ON u.id = h.edited_by WHERE u.organization_id IS DISTINCT FROM d.organization_id""",
-    "conversations_owned_by_someone_in_another_org": """
-        SELECT count(*) FROM conversations c JOIN users u ON u.id = c.user_id
-        WHERE u.organization_id IS DISTINCT FROM c.organization_id""",
+    "conversations_owned_by_someone_not_a_member": """
+        SELECT count(*) FROM conversations c WHERE NOT EXISTS (
+            SELECT 1 FROM organization_memberships m
+            WHERE m.user_id = c.user_id AND m.organization_id = c.organization_id)""",
+    "memberships_held_by_staff_accounts": """
+        SELECT count(*) FROM organization_memberships m JOIN users u ON u.id = m.user_id
+        WHERE u.role IN ('platform', 'super_admin')""",
     "messages_whose_org_disagrees_with_their_conversation": """
         SELECT count(*) FROM conversation_messages m JOIN conversations c ON c.id = m.conversation_id
         WHERE m.organization_id <> c.organization_id""",
@@ -69,18 +74,12 @@ CONSISTENCY_CHECKS = {
         CROSS JOIN LATERAL jsonb_array_elements_text(e.source_chunk_ids) AS ref(chunk_id)
         JOIN chunks c ON c.id::text = ref.chunk_id JOIN documents d ON d.id = c.document_id
         WHERE d.organization_id <> e.organization_id""",
-    "invitations_from_someone_in_another_org": """
-        SELECT count(*) FROM organization_invitations i JOIN users u ON u.id = i.invited_by
-        WHERE u.organization_id IS DISTINCT FROM i.organization_id""",
-    "audit_events_by_someone_in_another_org": """
-        SELECT count(*) FROM audit_events a JOIN users u ON u.id = a.actor_user_id
-        WHERE a.organization_id IS NOT NULL AND u.organization_id IS DISTINCT FROM a.organization_id
-          AND u.role NOT IN ('platform', 'super_admin')""",
     "organizations_with_more_than_one_branding_row": """
         SELECT count(*) FROM (SELECT organization_id FROM organization_customizations
         GROUP BY organization_id HAVING count(*) > 1) x""",
     "people_without_an_org_who_are_not_platform_accounts": """
-        SELECT count(*) FROM users WHERE organization_id IS NULL AND role NOT IN ('platform', 'super_admin')""",
+        SELECT count(*) FROM users u WHERE u.role NOT IN ('platform', 'super_admin')
+        AND NOT EXISTS (SELECT 1 FROM organization_memberships m WHERE m.user_id = u.id)""",
     "inactive_people_with_live_refresh_tokens": """
         SELECT count(DISTINCT u.id) FROM users u JOIN refresh_tokens r ON r.user_id = u.id
         WHERE NOT u.is_active AND NOT r.revoked AND r.expires_at > now()""",
@@ -90,8 +89,13 @@ CONSISTENCY_CHECKS = {
 
 # (label, SQL returning organization_id and a count) for the per-organization table.
 PER_ORG_COUNTS = {
-    "people": "SELECT organization_id, count(*) FROM users GROUP BY 1",
-    "active_people": "SELECT organization_id, count(*) FROM users WHERE is_active GROUP BY 1",
+    "people": "SELECT organization_id, count(*) FROM organization_memberships GROUP BY 1",
+    "active_people": """SELECT organization_id, count(*) FROM organization_memberships
+                 WHERE is_active AND (access_until IS NULL OR access_until > now()) GROUP BY 1""",
+    "people_in_other_organizations_too": """SELECT m.organization_id, count(*) FROM organization_memberships m
+                 WHERE EXISTS (SELECT 1 FROM organization_memberships o
+                               WHERE o.user_id = m.user_id AND o.organization_id <> m.organization_id)
+                 GROUP BY 1""",
     "documents": "SELECT organization_id, count(*) FROM documents GROUP BY 1",
     "document_bytes": "SELECT organization_id, coalesce(sum(file_size_bytes), 0) FROM documents GROUP BY 1",
     "chunks": """SELECT d.organization_id, count(*) FROM chunks c
@@ -117,6 +121,7 @@ TABLES = [
     "conversation_messages", "eval_sets", "eval_cases", "organization_invitations",
     "organization_customizations", "response_cache_entries", "audit_events", "refresh_tokens",
     "password_reset_tokens", "email_verification_tokens", "platform_role_assignments", "support_grants",
+    "organization_memberships",
 ]
 
 
@@ -169,7 +174,7 @@ async def _collect(db, show_names: bool) -> dict:
         for org_id, count in (await read.rows(label, sql) or []):
             per_org[_key(org_id)][label] = int(count)
     for org_id, role, count in (await read.rows(
-        "people_by_role", "SELECT organization_id, role, count(*) FROM users GROUP BY 1, 2"
+        "people_by_role", "SELECT organization_id, role, count(*) FROM organization_memberships GROUP BY 1, 2"
     ) or []):
         per_org[_key(org_id)].setdefault("people_by_role", {})[role] = int(count)
     for org_id, provider, model, dims, count in (await read.rows("embedding_models",

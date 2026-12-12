@@ -17,10 +17,12 @@ from app.core.principal import Principal
 from app.api.dependencies.authorization import tenant_of
 from app.core.security import get_password_hash, validate_email, validate_password_strength
 from app.db.session import get_db
+from app.models.conversation import Conversation
 from app.models.document import Document
 from app.models.organization import Organization
+from app.models.tenancy import OrganizationMembership
 from app.models.user import RefreshToken, User
-from app.services.tenancy import audit
+from app.services.tenancy import audit, memberships
 from app.services.tenancy.audit import Action
 from app.services.tenancy.quotas import QuotaExceeded, ensure_user_capacity
 from app.services.tenancy.roles import RoleChangeDenied, assert_can_grant, assert_keeps_an_admin
@@ -37,6 +39,8 @@ class CreateUserRequest(BaseModel):
     full_name: Optional[str] = None
     role: str = Field(default="user", pattern="^(user|admin|org_admin)$")
     is_active: bool = True
+    # Optional end of their access to this organization.
+    access_until: Optional[datetime] = None
 
 
 class UpdateUserRequest(BaseModel):
@@ -49,6 +53,8 @@ class UpdateUserRequest(BaseModel):
     )
     is_active: Optional[bool] = None
     is_verified: Optional[bool] = None
+    # Send null to remove the end date; leave it out to keep it.
+    access_until: Optional[datetime] = None
 
 
 class UserListItem(BaseModel):
@@ -62,6 +68,7 @@ class UserListItem(BaseModel):
     created_at: str
     last_login: Optional[str]
     document_count: int = 0
+    access_until: Optional[str] = None
 
 
 class UserStatsResponse(BaseModel):
@@ -81,6 +88,43 @@ class SystemStatsResponse(BaseModel):
 
 
 # User Management                              ─
+#
+# Administrators manage the people in the organization they act in: their
+# membership there (role, active, end date). An account can belong to other
+# organizations as well, so what belongs to the account itself (its name,
+# its password, the account's existence) is changed here only when this is
+# the person's only organization. Otherwise one organization's administrator
+# could take over, or erase, someone's access to another organization.
+
+def _member_item(user: User, membership: OrganizationMembership, doc_count: int = 0) -> UserListItem:
+    return UserListItem(
+        id=str(user.id),
+        email=user.email,
+        username=user.username,
+        full_name=user.full_name,
+        role=membership.role,
+        is_active=membership.is_active,
+        is_verified=user.is_verified,
+        created_at=membership.created_at.isoformat(),
+        last_login=user.last_login.isoformat() if user.last_login else None,
+        document_count=doc_count,
+        access_until=membership.access_until.isoformat() if membership.access_until else None,
+    )
+
+
+def _member_dict(user: User, membership: OrganizationMembership) -> dict:
+    return {**user.to_dict(include_organization=False), "role": membership.role,
+            "is_active": membership.is_active, "organization_id": str(membership.organization_id),
+            "access_until": membership.access_until.isoformat() if membership.access_until else None}
+
+
+def _members(organization_id: UUID):
+    return (
+        select(User, OrganizationMembership)
+        .join(OrganizationMembership, OrganizationMembership.user_id == User.id)
+        .where(OrganizationMembership.organization_id == organization_id)
+    )
+
 
 @router.get("/admin/users", response_model=dict)
 async def list_users(
@@ -93,12 +137,12 @@ async def list_users(
     admin: Principal = Depends(get_current_admin_user),
 ):
     """List the people in the administrator's organization."""
-    query = select(User).where(User.organization_id == tenant_of(admin))
+    query = _members(tenant_of(admin))
 
     if role:
-        query = query.where(User.role == role)
+        query = query.where(OrganizationMembership.role == role)
     if is_active is not None:
-        query = query.where(User.is_active == is_active)
+        query = query.where(OrganizationMembership.is_active == is_active)
     if search:
         pat = f"%{search}%"
         query = query.where(
@@ -107,37 +151,20 @@ async def list_users(
 
     total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar()
 
-    query = query.order_by(User.created_at.desc()).offset(skip).limit(limit)
-    users = (await db.execute(query)).scalars().all()
+    query = query.order_by(OrganizationMembership.created_at.desc(), User.id).offset(skip).limit(limit)
+    rows = (await db.execute(query)).all()
 
-    # One grouped query instead of one count per listed user.
+    # One grouped query instead of one count per listed user; documents in this organization only.
     doc_counts: dict = {}
-    if users:
+    if rows:
         doc_counts = dict((await db.execute(
             select(Document.uploaded_by, func.count())
-            .where(Document.uploaded_by.in_([u.id for u in users]))
+            .where(Document.uploaded_by.in_([u.id for u, _ in rows]),
+                   Document.organization_id == tenant_of(admin))
             .group_by(Document.uploaded_by)
         )).all())
 
-    user_list = []
-    for user in users:
-        doc_count = doc_counts.get(user.id, 0)
-        user_list.append(
-            UserListItem(
-                id=str(user.id),
-                email=user.email,
-                username=user.username,
-                full_name=user.full_name,
-                role=user.role,
-                is_active=user.is_active,
-                is_verified=user.is_verified,
-                created_at=user.created_at.isoformat(),
-                last_login=user.last_login.isoformat() if user.last_login else None,
-                document_count=doc_count,
-            )
-        )
-
-    return {"total": total, "users": user_list}
+    return {"total": total, "users": [_member_item(u, m, doc_counts.get(u.id, 0)) for u, m in rows]}
 
 
 @router.get("/admin/users/stats", response_model=UserStatsResponse)
@@ -146,16 +173,15 @@ async def get_user_stats(
     admin: Principal = Depends(get_current_admin_user),
 ):
     """User statistics for the administrator's organization."""
-    base = select(func.count()).select_from(User)
     organization_id = tenant_of(admin)
+    base = (select(func.count()).select_from(OrganizationMembership)
+            .join(User, User.id == OrganizationMembership.user_id)
+            .where(OrganizationMembership.organization_id == organization_id))
 
-    def _org_filter(q):
-        return q.where(User.organization_id == organization_id)
-
-    total = (await db.execute(_org_filter(base))).scalar()
-    active = (await db.execute(_org_filter(base.where(User.is_active == True)))).scalar()
-    admins = (await db.execute(_org_filter(base.where(User.role.in_(["org_admin", "admin"]))))).scalar()
-    verified = (await db.execute(_org_filter(base.where(User.is_verified == True)))).scalar()
+    total = (await db.execute(base)).scalar()
+    active = (await db.execute(base.where(memberships.usable_clause()))).scalar()
+    admins = (await db.execute(base.where(OrganizationMembership.role.in_(["org_admin", "admin"])))).scalar()
+    verified = (await db.execute(base.where(User.is_verified.is_(True)))).scalar()
 
     return UserStatsResponse(
         total_users=total,
@@ -166,26 +192,37 @@ async def get_user_stats(
     )
 
 
-async def _managed_user(db: AsyncSession, admin: Principal, user_id: UUID) -> User:
-    """Load a user the admin may manage.
+async def _managed_member(db: AsyncSession, admin: Principal, user_id: UUID, *,
+                          lock: bool = False) -> tuple[User, OrganizationMembership]:
+    """A person in the administrator's own organization, with their membership there.
 
-    Only people in the administrator's own organization. Anyone else,
-    including platform accounts, is reported as missing so the endpoint is
-    not an existence oracle across organizations.
+    Anyone else, including platform accounts and members of other
+    organizations, is reported as missing so the endpoint is not an
+    existence oracle across organizations.
     """
-    user = (await db.execute(select(User).where(
-        User.id == user_id, User.organization_id == tenant_of(admin)
-    ))).scalar_one_or_none()
-    if user is None or user.is_platform():
+    query = _members(tenant_of(admin)).where(User.id == user_id)
+    if lock:
+        query = query.with_for_update(of=OrganizationMembership)
+    row = (await db.execute(query)).first()
+    if row is None or row[0].is_platform():
         raise HTTPException(status_code=404, detail="User not found")
-    return user
+    return row[0], row[1]
 
 
-def _refuse_if_owner(admin: Principal, user: User) -> None:
+def _refuse_if_owner(admin: Principal, membership: OrganizationMembership) -> None:
     """Administrators may not change, deactivate or delete the owner: that is
     done through the platform console (the owner may still edit themselves)."""
-    if user.role == "org_admin" and user.id != admin.id:
+    if membership.role == "org_admin" and membership.user_id != admin.id:
         raise HTTPException(status_code=403, detail="The owner is managed through the platform console")
+
+
+async def _refuse_if_shared(db: AsyncSession, admin: Principal, user: User, what: str) -> None:
+    """Refuse a change to the account itself when the person belongs to another organization too."""
+    if user.id != admin.id and await memberships.count_elsewhere(db, user.id, tenant_of(admin)):
+        raise HTTPException(
+            status_code=403,
+            detail=f"{user.email} also belongs to another organization, so only they can change their {what}",
+        )
 
 
 def _quota_error(exc: QuotaExceeded) -> HTTPException:
@@ -212,8 +249,10 @@ async def create_user(
     if not admin.organization_id:
         raise HTTPException(status_code=400, detail="Create users from within an organization")
 
+    # A new account only. Someone who already has one joins by invitation,
+    # accepted while signed in as themselves.
     if (await db.execute(select(User).where(func.lower(User.email) == request.email.lower()))).scalar_one_or_none():
-        raise HTTPException(status_code=400, detail="Email already registered")
+        raise HTTPException(status_code=400, detail="This email already has an account: invite them instead")
     if (await db.execute(select(User).where(User.username == request.username))).scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Username already taken")
 
@@ -232,21 +271,26 @@ async def create_user(
         username=request.username,
         hashed_password=get_password_hash(request.password),
         full_name=request.full_name,
-        role=request.role,
-        is_active=request.is_active,
+        role=request.role,  # legacy column, see User
+        is_active=True,
         is_verified=True,
-        organization_id=admin.organization_id,
+        organization_id=admin.organization_id,  # legacy column, see User
         user_metadata={"created_by": str(admin.id), "created_by_admin": True},
     )
     db.add(new_user)
     await db.flush()
+    membership = await memberships.add(db, user=new_user, organization_id=admin.organization_id,
+                                       role=request.role, invited_by=admin.id,
+                                       access_until=request.access_until)
+    membership.is_active = request.is_active
     audit.record(db, Action.USER_CREATED, actor=admin, target_type="user", target_id=new_user.id,
-                 details={"email": new_user.email, "role": new_user.role}, request=http_request)
+                 details={"email": new_user.email, "role": request.role}, request=http_request)
     await db.commit()
     await db.refresh(new_user)
+    await db.refresh(membership)
 
     logger.info(f"Admin {admin.id} created user {new_user.id} in org {admin.organization_id}")
-    return {"message": "User created successfully", "user": new_user.to_dict()}
+    return {"message": "User created successfully", "user": _member_dict(new_user, membership)}
 
 
 @router.get("/admin/users/{user_id}", response_model=dict)
@@ -255,25 +299,26 @@ async def get_user_details(
     db: AsyncSession = Depends(get_db),
     admin: Principal = Depends(get_current_admin_user),
 ):
-    user = await _managed_user(db, admin, user_id)
+    user, membership = await _managed_member(db, admin, user_id)
+    organization_id = tenant_of(admin)
 
     doc_count = (
         await db.execute(
             select(func.count()).select_from(Document).where(
-                Document.uploaded_by == user_id, Document.organization_id == user.organization_id)
+                Document.uploaded_by == user_id, Document.organization_id == organization_id)
         )
     ).scalar()
 
     recent_docs = (
         await db.execute(
             select(Document).where(Document.uploaded_by == user_id,
-                                   Document.organization_id == user.organization_id)
+                                   Document.organization_id == organization_id)
             .order_by(Document.upload_date.desc()).limit(5)
         )
     ).scalars().all()
 
     return {
-        "user": user.to_dict(),
+        "user": _member_dict(user, membership),
         "stats": {"total_documents": doc_count},
         "recent_documents": [
             {
@@ -295,22 +340,35 @@ async def update_user(
     db: AsyncSession = Depends(get_db),
     admin: Principal = Depends(get_current_admin_user),
 ):
-    user = await _managed_user(db, admin, user_id)
-    _refuse_if_owner(admin, user)
+    user, membership = await _managed_member(db, admin, user_id, lock=True)
+    _refuse_if_owner(admin, membership)
+    fields = request.model_fields_set
     try:
-        if request.role is not None and request.role != user.role:
-            assert_can_grant(admin, request.role, target=user)
-            await assert_keeps_an_admin(db, user, new_role=request.role)
-        if request.is_active is False and user.is_active:
+        if request.role is not None and request.role != membership.role:
+            assert_can_grant(admin, request.role, target=membership)
+            await assert_keeps_an_admin(db, membership, new_role=request.role)
+        if request.is_active is False and membership.is_active:
             if user_id == admin.id:
                 raise RoleChangeDenied("You cannot deactivate your own account")
-            await assert_keeps_an_admin(db, user, deactivating=True)
+            await assert_keeps_an_admin(db, membership, deactivating=True)
+        if "access_until" in fields and request.access_until is not None:
+            if user_id == admin.id:
+                raise RoleChangeDenied("You cannot set an end date on your own access")
+            if request.access_until <= datetime.now(timezone.utc):
+                raise RoleChangeDenied("The end date must be in the future")
+            await assert_keeps_an_admin(db, membership, deactivating=True)
     except RoleChangeDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc))
 
-    if request.is_active and not user.is_active and user.organization_id:
+    # A seat is taken by a usable membership: reactivating, or lifting a past end date, needs one.
+    regains_seat = not membership.usable() and (
+        (request.is_active is True and (membership.access_until is None
+                                        or membership.access_until > datetime.now(timezone.utc)))
+        or ("access_until" in fields and membership.is_active)
+    )
+    if regains_seat:
         try:
-            await ensure_user_capacity(db, user.organization_id)
+            await ensure_user_capacity(db, membership.organization_id)
         except QuotaExceeded as exc:
             actor = audit.snapshot(admin)
             await db.rollback()  # release the organization row lock first
@@ -320,35 +378,40 @@ async def update_user(
 
     changes: dict = {}
     if request.full_name is not None and request.full_name != user.full_name:
+        await _refuse_if_shared(db, admin, user, "name")
         changes["full_name"] = True
         user.full_name = request.full_name
-    if request.role is not None and request.role != user.role:
-        audit.record(db, Action.USER_ROLE_CHANGED, actor=admin, organization_id=user.organization_id,
-                     target_type="user", target_id=user.id,
-                     details={"from": user.role, "to": request.role}, request=http_request)
-        user.role = request.role
-    if request.is_active is not None and request.is_active != user.is_active:
-        user.is_active = request.is_active
-        if not request.is_active:
-            # End every session now; access tokens are re-checked per request.
-            await db.execute(update(RefreshToken).where(RefreshToken.user_id == user.id)
-                             .values(revoked=True))
-        audit.record(db, Action.USER_REACTIVATED if request.is_active else Action.USER_DEACTIVATED,
-                     actor=admin, organization_id=user.organization_id, target_type="user",
-                     target_id=user.id, request=http_request)
     if request.is_verified is not None and request.is_verified != user.is_verified:
+        await _refuse_if_shared(db, admin, user, "email verification")
         changes["is_verified"] = request.is_verified
         user.is_verified = request.is_verified
+    if request.role is not None and request.role != membership.role:
+        audit.record(db, Action.USER_ROLE_CHANGED, actor=admin, target_type="user", target_id=user.id,
+                     details={"from": membership.role, "to": request.role}, request=http_request)
+        membership.role = request.role
+    if request.is_active is not None and request.is_active != membership.is_active:
+        # Access tokens are re-checked against the membership on every request,
+        # so this takes effect at once, in this organization only.
+        membership.is_active = request.is_active
+        audit.record(db, Action.USER_REACTIVATED if request.is_active else Action.USER_DEACTIVATED,
+                     actor=admin, target_type="user", target_id=user.id, request=http_request)
+    if "access_until" in fields and request.access_until != membership.access_until:
+        changes["access_until"] = request.access_until.isoformat() if request.access_until else None
+        membership.access_until = request.access_until
     if changes:
-        audit.record(db, Action.USER_UPDATED, actor=admin, organization_id=user.organization_id,
-                     target_type="user", target_id=user.id, details=changes, request=http_request)
+        audit.record(db, Action.USER_UPDATED, actor=admin, target_type="user", target_id=user.id,
+                     details=changes, request=http_request)
 
-    user.updated_at = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    membership.updated_at = now
+    if changes.keys() & {"full_name", "is_verified"}:
+        user.updated_at = now
     await db.commit()
     await db.refresh(user)
+    await db.refresh(membership)
 
     logger.info(f"Admin {admin.id} updated user {user.id}")
-    return {"message": "User updated successfully", "user": user.to_dict()}
+    return {"message": "User updated successfully", "user": _member_dict(user, membership)}
 
 
 @router.delete("/admin/users/{user_id}")
@@ -358,27 +421,41 @@ async def delete_user(
     db: AsyncSession = Depends(get_db),
     admin: Principal = Depends(get_current_admin_user),
 ):
-    user = await _managed_user(db, admin, user_id)
+    """Remove someone from the organization.
+
+    Their membership goes, with their conversations in this organization.
+    Their account is deleted only if this was their only organization;
+    otherwise they keep signing in to the others. Documents belong to the
+    organization, not the uploader, and stay (uploaded_by becomes NULL only
+    when the account itself is deleted).
+    """
+    user, membership = await _managed_member(db, admin, user_id, lock=True)
     if user_id == admin.id:
         raise HTTPException(status_code=400, detail="Cannot delete your own account")
-    _refuse_if_owner(admin, user)
+    _refuse_if_owner(admin, membership)
     try:
-        await assert_keeps_an_admin(db, user, deleting=True)
+        await assert_keeps_an_admin(db, membership, deleting=True)
     except RoleChangeDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc))
 
-    # Documents belong to the organization, not the uploader: uploaded_by is
-    # set to NULL by the foreign key. (Deleting them here used to wipe part of
-    # the knowledge base and orphan the files on disk.)
-    audit.record(db, Action.USER_DELETED, actor=admin, organization_id=user.organization_id,
-                 target_type="user", target_id=user.id, details={"email": user.email},
-                 request=http_request)
-    await db.execute(delete(RefreshToken).where(RefreshToken.user_id == user.id))
-    await db.delete(user)
+    organization_id = tenant_of(admin)
+    account_deleted = not await memberships.count_elsewhere(db, user.id, organization_id)
+    audit.record(db, Action.USER_DELETED, actor=admin, target_type="user", target_id=user.id,
+                 details={"email": user.email, "account_deleted": account_deleted}, request=http_request)
+    if account_deleted:
+        await db.execute(delete(RefreshToken).where(RefreshToken.user_id == user.id))
+        await db.delete(user)  # memberships and conversations cascade
+    else:
+        await db.execute(delete(Conversation).where(Conversation.user_id == user.id,
+                                                    Conversation.organization_id == organization_id))
+        await db.delete(membership)
+        if user.last_organization_id == organization_id:
+            user.last_organization_id = None
     await db.commit()
 
-    logger.info(f"Admin {admin.id} deleted user {user_id}")
-    return {"message": "User deleted successfully", "user_id": str(user_id)}
+    logger.info(f"Admin {admin.id} removed user {user_id} (account deleted: {account_deleted})")
+    return {"message": "User removed from the organization", "user_id": str(user_id),
+            "account_deleted": account_deleted}
 
 
 class AdminPasswordReset(BaseModel):
@@ -395,20 +472,20 @@ async def reset_user_password(
     db: AsyncSession = Depends(get_db),
     admin: Principal = Depends(get_current_admin_user),
 ):
-    """Set a user's password. Scoped like every other user action.
+    """Set a member's password. Scoped like every other member action.
 
-    This endpoint had no organization or role check, so any org admin could
-    take over any account on the platform. The password now travels in the
-    body; query strings end up in access logs.
+    Setting someone's password is signing in as them, so it is refused for
+    the owner (they use "Forgot password") and for anyone who also belongs
+    to another organization (their password opens that one too). The
+    password travels in the body; query strings end up in access logs.
     """
     password = body.new_password if body else new_password
     if not password:
         raise HTTPException(status_code=422, detail="new_password is required")
-    user = await _managed_user(db, admin, user_id)
-    if user.role == "org_admin" and user.id != admin.id:
-        # Setting someone's password is signing in as them: an owner's account
-        # is recovered by the owner, through "Forgot password".
+    user, membership = await _managed_member(db, admin, user_id)
+    if membership.role == "org_admin" and user.id != admin.id:
         raise HTTPException(status_code=403, detail="An owner's password can only be changed by the owner")
+    await _refuse_if_shared(db, admin, user, "password")
     is_valid, error_msg = validate_password_strength(password)
     if not is_valid:
         raise HTTPException(status_code=400, detail=error_msg)
@@ -417,8 +494,7 @@ async def reset_user_password(
     user.updated_at = datetime.now(timezone.utc)
     # Old sessions must not survive a password reset.
     await db.execute(update(RefreshToken).where(RefreshToken.user_id == user.id).values(revoked=True))
-    audit.record(db, Action.USER_PASSWORD_RESET_BY_ADMIN, actor=admin,
-                 organization_id=user.organization_id, target_type="user", target_id=user.id,
+    audit.record(db, Action.USER_PASSWORD_RESET_BY_ADMIN, actor=admin, target_type="user", target_id=user.id,
                  request=http_request)
     await db.commit()
     logger.info(f"Admin {admin.id} reset password for user {user.id}")
@@ -435,13 +511,11 @@ async def get_system_stats(
     """Statistics for the administrator's organization."""
     organization_id = tenant_of(admin)
 
-    def _ou(q):
-        return q.where(User.organization_id == organization_id)
-
     def _od(q):
         return q.where(Document.organization_id == organization_id)
 
-    total_users = (await db.execute(_ou(select(func.count()).select_from(User)))).scalar()
+    total_users = (await db.execute(select(func.count()).select_from(OrganizationMembership).where(
+        OrganizationMembership.organization_id == organization_id))).scalar()
     total_docs = (await db.execute(_od(select(func.count()).select_from(Document)))).scalar()
     storage_bytes = (
         await db.execute(_od(select(func.sum(Document.file_size_bytes)).select_from(Document)))

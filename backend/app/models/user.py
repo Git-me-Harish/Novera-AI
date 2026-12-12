@@ -41,13 +41,23 @@ class User(Base):
 
     # Role & Status
     role = Column(String(20), nullable=False, default="user")
+    # Legacy, kept for one release so the previous version can still run:
+    # the organization and role an account was created with. Access comes
+    # from organization_memberships; nothing reads these for access (a test
+    # enforces it). ``role`` still marks Novera's staff ("platform").
     organization_id = Column(
         PGUUID(as_uuid=True),
-        ForeignKey("organizations.id", ondelete="CASCADE"),
+        ForeignKey("organizations.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
-    organization = relationship("Organization", back_populates="users")
+    # Where the person lands when they sign in (the organization they last acted in).
+    last_organization_id = Column(
+        PGUUID(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="SET NULL", name="fk_users_last_organization"),
+        nullable=True,
+    )
+    organization = relationship("Organization", back_populates="users", foreign_keys=[organization_id])
     is_active = Column(Boolean, default=True, nullable=False)
     is_verified = Column(Boolean, default=False, nullable=False)
 

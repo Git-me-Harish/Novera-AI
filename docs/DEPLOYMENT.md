@@ -184,6 +184,45 @@ changes no existing data. To undo it (all grants are lost):
 cd /app && alembic downgrade 20261211_platform_roles
 ```
 
+### Several organizations per account
+
+A person can belong to more than one organization with one account and one
+password. Each organization they belong to holds a **membership**: their role
+there, whether it is active, and an optional end date. They act in one
+organization at a time; the account menu switches between them, and signing
+in opens the one they used last (if they can still use it). Their role is
+read from the membership on every request, so a change by an administrator
+applies at once.
+
+- **Inviting someone who already has an account** sends the usual
+  invitation. They open the link, sign in as themselves and join; no second
+  account or password is created. Adding someone directly with **Add a member**
+  works only for new addresses.
+- **Access until** (optional, when inviting, adding or editing a member) ends
+  their access to that organization after the chosen day. Nothing is deleted.
+- **Deactivating** a member closes that organization to them; their other
+  organizations are not affected.
+- **Removing** a member deletes their membership and their conversations in
+  that organization. Their account is deleted only if it was their only
+  organization. Documents they uploaded stay.
+- An administrator cannot reset the password, or change the name or
+  verification, of someone who also belongs to another organization: only
+  the person can.
+- Suspending or deleting an organization signs out and deletes only the
+  people with no other organization.
+
+Migration `20261213_memberships` adds the `organization_memberships` table
+and fills it from each account's current organization and role (so everyone
+keeps exactly the access they had), adds the optional end date to
+invitations, and remembers each account's last organization. The old
+`users.organization_id` and `users.role` columns stay, unused for access, for
+one release and are then dropped. No one is signed out. To undo it
+(memberships added since, and end dates, are lost):
+
+```bash
+cd /app && alembic downgrade 20261212_support_grants
+```
+
 ### Tenancy inventory (read-only, before any tenancy migration)
 
 Before a migration that changes how data belongs to organizations, take an

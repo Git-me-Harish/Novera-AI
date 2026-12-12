@@ -4,7 +4,7 @@ from app.models.document import Document, Chunk
 from app.models.customization import OrganizationCustomization
 from app.models.response_cache import ResponseCacheEntry
 from app.models.conversation import Conversation, ConversationMessage
-from app.models.tenancy import AuditEvent, OrganizationInvitation
+from app.models.tenancy import AuditEvent, OrganizationInvitation, OrganizationMembership
 from app.models.evaluation import EvalSet, EvalCase
 from app.models.platform import PlatformRoleAssignment
 from app.models.support import SupportGrant
@@ -23,6 +23,7 @@ __all__ = [
     'ConversationMessage',
     'AuditEvent',
     'OrganizationInvitation',
+    'OrganizationMembership',
     'EvalSet',
     'EvalCase',
     'PlatformRoleAssignment',

@@ -109,7 +109,11 @@ async def test_every_protected_table_has_its_policy_forced(world):
 async def test_every_table_with_an_organization_column_is_protected_or_named(world):
     """A new table holding an organization's data must be protected, or be listed here with a reason."""
     not_protected = {
-        "users": "sign-in finds a person before their organization is known (revisited with memberships)",
+        "users": "sign-in finds a person before their organization is known; an account may belong to "
+                 "several organizations (its organization_id column is legacy and not read for access)",
+        "organization_memberships": "a person's memberships span organizations (sign-in and the switcher list "
+                                    "them); every query names the user or the organization "
+                                    "(app.services.tenancy.memberships)",
         "organization_invitations": "accepting an invitation happens before sign-in",
         "organization_customizations": "the sign-in page shows the configured organization's branding",
         "audit_events": "platform events have no organization; revisited with the platform console",
