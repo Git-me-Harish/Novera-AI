@@ -337,7 +337,7 @@ async def test_suspension_locks_out_existing_sessions_and_logins(world, http):
     assert (await http.get(f"{API}/chat/conversations", headers=member_headers)).status_code == 200
     login = await http.post(f"{API}/auth/login", json={"email": world.member.email, "password": PASSWORD})
     assert login.status_code == 200, login.text
-    refresh_token = login.json()["refresh_token"]
+    assert "refresh_token" not in login.json() and http.cookies.get("novera_refresh")
 
     suspended = await http.post(f"{API}/platform/organizations/{world.org.id}/suspend",
                                 headers=_token(world.root), json={"reason": "Unpaid invoice"})
@@ -347,7 +347,7 @@ async def test_suspension_locks_out_existing_sessions_and_logins(world, http):
     assert locked.status_code == 403 and locked.json()["code"] == "organization_suspended"
     assert (await http.post(f"{API}/auth/login",
                             json={"email": world.member.email, "password": PASSWORD})).status_code == 401
-    assert (await http.post(f"{API}/auth/refresh", json={"refresh_token": refresh_token})).status_code == 401
+    assert (await http.post(f"{API}/auth/refresh")).status_code == 401
     # Other tenants and platform staff are unaffected.
     assert (await http.get(f"{API}/chat/conversations", headers=_token(world.other_admin))).status_code == 200
 

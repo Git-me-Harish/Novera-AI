@@ -411,7 +411,7 @@ async def test_losing_the_role_deactivation_or_suspension_ends_the_session(world
 async def test_a_support_token_is_nothing_but_a_support_session(world, http):
     grant, headers = await _granted(http, world)
     token = headers["Authorization"].removeprefix("Bearer ")
-    assert (await http.post(f"{API}/auth/refresh", json={"refresh_token": token})).status_code in REFUSED
+    assert (await http.post(f"{API}/auth/refresh", headers={"Cookie": f"novera_refresh={token}"})).status_code in REFUSED
     # Moved to another organization's id, the claims no longer match the grant.
     from jose import jwt
     from app.core.config import settings

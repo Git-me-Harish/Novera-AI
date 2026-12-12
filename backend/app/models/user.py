@@ -135,22 +135,29 @@ class User(Base):
 
 
 class RefreshToken(Base):
-    """JWT refresh token — revocable per session."""
+    """One link in a sign-in's chain of refresh tokens.
+
+    Only the token's hash is stored. Every refresh replaces the token with a
+    new one in the same family (one family per sign-in) and marks the old one
+    ``rotated_at``; a rotated token presented again means it was copied, and
+    the whole family is revoked. A family keeps the expiry of its sign-in.
+    """
 
     __tablename__ = "refresh_tokens"
 
     id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
     user_id = Column(PGUUID(as_uuid=True), nullable=False, index=True)
-    token = Column(String(512), unique=True, nullable=False, index=True)
-    expires_at = Column(DateTime(timezone=True), nullable=False)     # FIX: TIMESTAMPTZ
+    token_hash = Column(String(64), unique=True, nullable=False)
+    family_id = Column(PGUUID(as_uuid=True), nullable=False, index=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    rotated_at = Column(DateTime(timezone=True), nullable=True)
     revoked = Column(Boolean, default=False, nullable=False)
 
     user_agent = Column(String(512), nullable=True)
     ip_address = Column(String(45), nullable=True)
 
     __table_args__ = (
-        Index("idx_token_active", "token", "revoked"),
         Index("idx_user_active", "user_id", "revoked"),
     )
 
@@ -165,14 +172,13 @@ class PasswordResetToken(Base):
 
     id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
     user_id = Column(PGUUID(as_uuid=True), nullable=False, index=True)
-    token = Column(String(512), unique=True, nullable=False, index=True)
+    token_hash = Column(String(64), unique=True, nullable=False)  # app.core.tokens.hash_token
     expires_at = Column(DateTime(timezone=True), nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
     used = Column(Boolean, default=False, nullable=False)
     ip_address = Column(String(45), nullable=True)
 
     __table_args__ = (
-        Index("idx_reset_token_active", "token", "used"),
         Index("idx_reset_user_active", "user_id", "used"),
     )
 
@@ -187,14 +193,13 @@ class EmailVerificationToken(Base):
 
     id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
     user_id = Column(PGUUID(as_uuid=True), nullable=False, index=True)
-    token = Column(String(512), unique=True, nullable=False, index=True)
+    token_hash = Column(String(64), unique=True, nullable=False)  # app.core.tokens.hash_token
     expires_at = Column(DateTime(timezone=True), nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
     used = Column(Boolean, default=False, nullable=False)
     ip_address = Column(String(45), nullable=True)
 
     __table_args__ = (
-        Index("idx_verification_token_active", "token", "used"),
         Index("idx_verification_user_active", "user_id", "used"),
     )
 

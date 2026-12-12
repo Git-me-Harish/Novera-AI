@@ -9,9 +9,7 @@ over an existing account.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import html
-import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from uuid import UUID
@@ -22,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.security import get_password_hash, validate_password_strength
+from app.core.tokens import hash_token, new_token
 from app.models.organization import Organization
 from app.models.tenancy import OrganizationInvitation, OrganizationMembership
 from app.models.user import User
@@ -36,7 +35,7 @@ class InvitationError(ValueError):
 
 
 def _hash(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+    return hash_token(token)
 
 
 def invitation_url(token: str) -> str:
@@ -117,7 +116,7 @@ async def _create(
         stale.revoked_at = datetime.now(timezone.utc)
     await quotas.ensure_user_capacity(db, organization_id, count_pending_invitations=True)
 
-    token = secrets.token_urlsafe(32)
+    token = new_token()
     invitation = OrganizationInvitation(
         organization_id=organization_id,
         email=email,

@@ -10,6 +10,9 @@ import { OTHER_ORG_ID } from './fixtures';
 
 /** The account menu: in the sidebar, or behind the menu button on smaller screens. */
 async function accountMenu(page: Page) {
+  // The shell renders once the session is restored; only then is it known
+  // whether the navigation sits behind a menu button (smaller screens).
+  await page.getByRole('main').waitFor();
   const open = page.getByRole('button', { name: 'Open navigation' });
   if (await open.isVisible()) await open.click();
   await page.getByRole('button', { name: /^Account: / }).last().click();

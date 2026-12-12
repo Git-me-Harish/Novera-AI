@@ -4,10 +4,11 @@ from __future__ import annotations
 import hashlib
 import re
 import secrets
+from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,7 +26,7 @@ from app.db.session import get_db
 from app.core.net import client_ip
 from app.models.organization import Organization
 from app.models.user import User
-from app.services.auth import principals
+from app.services.auth import principals, sessions
 from app.services.auth.auth_service import auth_service
 from app.services.tenancy import audit
 from app.services.tenancy.audit import Action
@@ -34,6 +35,37 @@ router = APIRouter()
 
 _LOGIN_FAILURES_PER_ACCOUNT = 10
 _LOGIN_FAILURE_WINDOW_SECONDS = 900
+
+# The refresh token lives in an HttpOnly cookie that page scripts cannot read,
+# sent only to the auth routes and only by pages of this site (SameSite=Strict:
+# the app must be served from the API's own site, see docs/DEPLOYMENT.md).
+REFRESH_COOKIE = "novera_refresh"
+_REFRESH_COOKIE_PATH = f"{settings.api_v1_prefix}/auth"
+
+
+def _cookie_options() -> dict:
+    return {"path": _REFRESH_COOKIE_PATH, "secure": settings.refresh_cookie_is_secure,
+            "httponly": True, "samesite": "strict"}
+
+
+def _set_session_cookie(response: Response, session: sessions.Issued) -> None:
+    seconds = int((session.expires_at - datetime.now(timezone.utc)).total_seconds())
+    response.set_cookie(REFRESH_COOKIE, session.token, max_age=max(seconds, 0), **_cookie_options())
+
+
+def _cleared_cookie_headers() -> dict:
+    """Headers that delete the refresh cookie (for an error response, which carries no Response object)."""
+    response = Response()
+    response.delete_cookie(REFRESH_COOKIE, **_cookie_options())
+    return {"set-cookie": response.headers["set-cookie"]}
+
+
+def _signed_in(response: Response, tokens: dict) -> dict:
+    """The response body for a new or refreshed session; its refresh token goes into the cookie."""
+    session = tokens.pop("session", None)
+    if session is not None:
+        _set_session_cookie(response, session)
+    return tokens
 
 
 # Request Models:
@@ -52,8 +84,8 @@ class LoginRequest(BaseModel):
 
 
 class RefreshTokenRequest(BaseModel):
-    refresh_token: str
-    # The organization the tab is acting in; kept if the person may still act there.
+    # The organization the tab is acting in; kept if the person may still act
+    # there. The refresh token itself comes in the cookie.
     organization_id: Optional[UUID] = None
 
 
@@ -93,8 +125,8 @@ class VerifyEmailRequest(BaseModel):
 # Response Models
 
 class TokenResponse(BaseModel):
+    # The refresh token is never in a response body: it is set as the cookie.
     access_token: str
-    refresh_token: Optional[str] = None
     token_type: str
     expires_in: int
     user: dict
@@ -156,6 +188,7 @@ async def registration_mode():
 async def register(
     request: RegisterRequest,
     http_request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -206,7 +239,8 @@ async def register(
     audit.record(db, Action.REGISTERED, actor=user, organization_id=org.id, target_type="organization",
                  target_id=org.id, details={"organization": org.display_name}, request=http_request)
     await db.commit()
-    return await auth_service.create_tokens(user, db)
+    return _signed_in(response, await auth_service.create_tokens(
+        user, db, user_agent=http_request.headers.get("user-agent"), ip_address=ip))
 
 
 def _slug(value: str) -> str:
@@ -283,6 +317,7 @@ async def accept_invitation_signed_in(
 async def accept_invitation(
     request: InvitationAcceptRequest,
     http_request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db),
 ):
     from app.services.tenancy import invitations
@@ -304,18 +339,21 @@ async def accept_invitation(
                  target_type="invitation", target_id=invitation.id, details={"role": invitation.role},
                  request=http_request)
     await db.commit()
-    return await auth_service.create_tokens(user, db, organization_id=invitation.organization_id)
+    return _signed_in(response, await auth_service.create_tokens(
+        user, db, organization_id=invitation.organization_id,
+        user_agent=http_request.headers.get("user-agent"), ip_address=client_ip(http_request)))
 
 
 @router.post("/auth/login", response_model=TokenResponse)
 async def login(
     request: LoginRequest,
     http_request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db),
 ):
     """
     Authenticate with e-mail + password.
-    Returns access + refresh tokens on success.
+    Returns an access token and sets the refresh cookie on success.
     """
     from app.core.redis_manager import redis_manager
 
@@ -369,39 +407,55 @@ async def login(
     audit.record(db, Action.LOGIN, actor=user if user.is_platform() else
                  audit.acting(user, view["organization_id"], view["role"]), request=http_request)
     await db.commit()
-    return tokens
+    return _signed_in(response, tokens)
 
 
 @router.post("/auth/refresh", response_model=TokenRefreshResponse)
 async def refresh_token(
-    request: RefreshTokenRequest,
+    http_request: Request,
+    response: Response,
+    request: Optional[RefreshTokenRequest] = None,
+    refresh_cookie: Optional[str] = Cookie(None, alias=REFRESH_COOKIE),
     db: AsyncSession = Depends(get_db),
 ):
-    """Exchange a valid refresh token for a new access token."""
-    success, tokens, error = await auth_service.refresh_access_token(
-        refresh_token_str=request.refresh_token,
-        db=db,
-        organization_id=request.organization_id,
-    )
+    """A new access token for the session in the refresh cookie, which is replaced with the session's next token.
+
+    Refused (401, and the cookie deleted) when there is no session, it was
+    signed out or expired, or its token was already used (the whole session
+    then ends).
+    """
+    success, tokens, error = (False, None, "Not signed in") if not refresh_cookie else \
+        await auth_service.refresh_access_token(
+            refresh_token_str=refresh_cookie,
+            db=db,
+            organization_id=request.organization_id if request else None,
+            user_agent=http_request.headers.get("user-agent"),
+            ip_address=client_ip(http_request),
+        )
 
     if not success:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=error,
-            headers={"WWW-Authenticate": "Bearer"},
+            headers={"WWW-Authenticate": "Bearer", **_cleared_cookie_headers()},
         )
 
-    return tokens
+    return _signed_in(response, tokens)
 
 
 @router.post("/auth/logout")
 async def logout(
-    request: RefreshTokenRequest,
-    current_user: User = Depends(get_current_user),
+    response: Response,
+    refresh_cookie: Optional[str] = Cookie(None, alias=REFRESH_COOKIE),
     db: AsyncSession = Depends(get_db),
 ):
-    """Revoke the provided refresh token (logout current session)."""
-    await auth_service.revoke_refresh_token(request.refresh_token, db)
+    """Sign out this browser: its session ends and the cookie is deleted.
+
+    Needs no access token, so signing out works after it has expired.
+    """
+    if await sessions.end(db, refresh_cookie):
+        await db.commit()
+    response.delete_cookie(REFRESH_COOKIE, **_cookie_options())
     return {"message": "Logged out successfully"}
 
 
@@ -470,17 +524,20 @@ async def update_profile(
 async def change_password(
     request: ChangePasswordRequest,
     current_user: User = Depends(get_verified_user),
+    refresh_cookie: Optional[str] = Cookie(None, alias=REFRESH_COOKIE),
     db: AsyncSession = Depends(get_db),
 ):
     """
     Change the current user's password.
     Requires current password for verification and a verified e-mail.
+    Signs out the account's other sessions; this one stays signed in.
     """
     success, error = await auth_service.change_password(
         user_id=current_user.id,
         current_password=request.current_password,
         new_password=request.new_password,
         db=db,
+        keep_session=await sessions.family_of(db, refresh_cookie),
     )
 
     if not success:

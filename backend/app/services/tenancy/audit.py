@@ -45,6 +45,7 @@ class Action:
     LOGOUT = "auth.logout"
     PASSWORD_CHANGED = "auth.password_changed"
     PASSWORD_RESET = "auth.password_reset"
+    SESSION_REUSE_DETECTED = "auth.session_reuse_detected"
     REGISTERED = "auth.registered"
     USER_CREATED = "user.created"
     USER_UPDATED = "user.updated"

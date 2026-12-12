@@ -66,7 +66,6 @@ NOT_SWEPT = {
     f"DELETE {rp.V1}/admin/customization/logo": "changes the caller's own organization only",
     f"POST {rp.V1}/admin/customization/reset": "changes the caller's own organization only",
     f"POST {rp.V1}/admin/customization/apply-preset": "changes the caller's own organization only",
-    f"POST {rp.V1}/auth/logout": "acts on the caller's own session only",
     f"PUT {rp.V1}/auth/profile": "acts on the caller's own account only",
     f"POST {rp.V1}/auth/change-password": "acts on the caller's own account only",
     f"POST {rp.V1}/auth/resend-verification": "acts on the caller's own account only; sends email",

@@ -196,11 +196,12 @@ async def test_sign_in_lands_on_the_last_usable_organization(world, http):
 
 
 async def test_refresh_keeps_the_organization_while_it_is_usable(world, http):
-    login = (await http.post(f"{API}/auth/login", json={"email": world.shared.email, "password": PASSWORD})).json()
+    login = await http.post(f"{API}/auth/login", json={"email": world.shared.email, "password": PASSWORD})
+    assert login.status_code == 200, login.text
 
     async def refresh(organization_id):
-        response = await http.post(f"{API}/auth/refresh", json={
-            "refresh_token": login["refresh_token"], "organization_id": str(organization_id)})
+        # The client carries the session cookie, rotated on every refresh.
+        response = await http.post(f"{API}/auth/refresh", json={"organization_id": str(organization_id)})
         assert response.status_code == 200, response.text
         return response.json()["organization_id"]
 

@@ -10,6 +10,9 @@ import { ACME, GLOBEX } from './mock-platform';
 
 /** The console's sections: in the sidebar, or behind the menu button on smaller screens. */
 async function sections(page: Page) {
+  // The shell renders once the session is restored; only then is it known
+  // whether the navigation sits behind a menu button (smaller screens).
+  await page.getByRole('main').waitFor();
   const open = page.getByRole('button', { name: 'Open navigation' });
   if (await open.isVisible()) await open.click();
   return page.getByRole('navigation', { name: 'Sections', exact: true }).last();

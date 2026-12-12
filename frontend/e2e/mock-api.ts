@@ -68,9 +68,13 @@ export interface MockState {
   membershipEnded: boolean;
   /** Organizations joined through an invitation accepted while signed in. */
   joined: string[];
+  /** Whether the browser holds a session (the server's HttpOnly refresh cookie). */
+  signedIn: boolean;
+  /** How many times the app exchanged the session for an access token. */
+  refreshes: number;
 }
 
-// A JWT-shaped token with a far-future expiry (the app reads only ``exp``).
+// A JWT-shaped token with a far-future expiry.
 const b64 = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
 export const FAKE_TOKEN = `${b64({ alg: 'none' })}.${b64({ sub: 'test', exp: 4102444800 })}.sig`;
 
@@ -93,7 +97,11 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     acting: options.role === 'platform' ? null : ORG_ID,
     membershipEnded: Boolean(options.membershipEnded),
     joined: [],
+    signedIn: !options.signedOut,
+    refreshes: 0,
   };
+  // A signed-in browser: the app's (non-secret) hint that a session cookie exists.
+  if (state.signedIn) await page.addInitScript(() => localStorage.setItem('novera:session', '1'));
 
   // Like /auth/me: the account, with the organization it acts in and the
   // role and permissions of its membership there.
@@ -118,13 +126,6 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       permissions: role === user.role ? user.permissions : MEMBER_PERMISSIONS,
     };
   };
-
-  if (!options.signedOut) {
-    await page.addInitScript((token) => {
-      localStorage.setItem('access_token', token);
-      localStorage.setItem('refresh_token', token);
-    }, FAKE_TOKEN);
-  }
 
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
@@ -160,7 +161,19 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     }
 
     // ── auth ──
-    if (key === 'GET /auth/me') return options.signedOut ? json(route, { detail: 'Not authenticated' }, 401) : json(route, view());
+    // The session: the app holds no token across page loads and asks for one
+    // with the (HttpOnly, so here implied) refresh cookie.
+    if (key === 'POST /auth/refresh') {
+      if (!state.signedIn) return json(route, { detail: 'Not signed in' }, 401);
+      state.refreshes += 1;
+      const wanted = body().organization_id;
+      if (wanted && view().organizations.some((o: { id: string }) => o.id === wanted)) state.acting = wanted;
+      return json(route, { access_token: FAKE_TOKEN, token_type: 'bearer', expires_in: 1800, organization_id: state.acting });
+    }
+    if (!state.signedIn && request.headers().authorization === `Bearer ${FAKE_TOKEN}`) {
+      return json(route, { detail: 'Not authenticated' }, 401);
+    }
+    if (key === 'GET /auth/me') return state.signedIn ? json(route, view()) : json(route, { detail: 'Not authenticated' }, 401);
     if (key === 'GET /auth/organizations') return json(route, { items: view().organizations, current: state.acting });
     if (key === 'POST /auth/switch-organization') {
       const wanted = body().organization_id;
@@ -183,17 +196,27 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     if (key === 'POST /auth/login') {
       const { email, password } = body();
       if (password === 'wrong-password') return json(route, { detail: 'Incorrect email or password' }, 401);
-      return json(route, { access_token: FAKE_TOKEN, refresh_token: FAKE_TOKEN, user: { ...view(), email } });
+      state.signedIn = true;
+      return json(route, { access_token: FAKE_TOKEN, token_type: 'bearer', expires_in: 1800, user: { ...view(), email } });
     }
-    if (key === 'POST /auth/logout') return json(route, { message: 'ok' });
+    if (key === 'POST /auth/logout') {
+      state.signedIn = false;
+      return json(route, { message: 'ok' });
+    }
     if (key === 'POST /auth/forgot-password') return json(route, { message: 'If the account exists, an email was sent.' });
     if (key === 'PUT /auth/profile') return json(route, { ...user, ...body() });
     if (key === 'POST /auth/change-password') return json(route, { message: 'Password changed successfully' });
     if (key === 'POST /auth/verify-reset-token') return json(route, { valid: true, email: 'maya.rao@acme.example' });
     if (key === 'POST /auth/reset-password') return json(route, { message: 'Password reset successfully' });
     if (key === 'POST /auth/verify-email') return json(route, { message: 'Email verified successfully' });
-    if (key === 'POST /auth/register') return json(route, { access_token: FAKE_TOKEN, refresh_token: FAKE_TOKEN, user: view() });
-    if (key === 'POST /auth/invitations/accept') return json(route, { access_token: FAKE_TOKEN, refresh_token: FAKE_TOKEN, user: USERS.member });
+    if (key === 'POST /auth/register') {
+      state.signedIn = true;
+      return json(route, { access_token: FAKE_TOKEN, token_type: 'bearer', expires_in: 1800, user: view() });
+    }
+    if (key === 'POST /auth/invitations/accept') {
+      state.signedIn = true;
+      return json(route, { access_token: FAKE_TOKEN, token_type: 'bearer', expires_in: 1800, user: USERS.member });
+    }
     if (/^GET \/auth\/invitations\/[^/]+$/.test(key)) {
       if (options.invitationToExistingAccount) {
         return json(route, { email: user.email, role: 'user', organization: ORGANIZATIONS.river.display_name,
