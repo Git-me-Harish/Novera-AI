@@ -18,7 +18,7 @@ export const ROLE_HINT: Record<string, string> = {
   org_admin: 'The owner, appointed or removed through the platform console.',
 };
 
-interface Person { id: string; role: string }
+interface Person { id: string; role: string | null }
 
 /**
  * Roles an organization administrator may hand out (create, invite, change).

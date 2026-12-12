@@ -12,8 +12,8 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { login } = useAuth();
-  const state = location.state as { from?: { pathname: string }; message?: string } | null;
-  const from = state?.from?.pathname || '/chat';
+  const state = location.state as { from?: { pathname: string; search?: string }; message?: string } | null;
+  const from = state?.from?.pathname ? `${state.from.pathname}${state.from.search ?? ''}` : '/chat';
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');

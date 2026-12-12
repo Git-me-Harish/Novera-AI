@@ -1,4 +1,11 @@
-"""Invitation-based organization membership."""
+"""Invitation-based organization membership.
+
+An invitation goes to an email address. If nobody has an account with that
+address, accepting it creates one (``accept``). If someone does, they accept
+it signed in as that account (``accept_as``) and gain a membership; the
+account itself is not touched, so an invitation can never be used to take
+over an existing account.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -16,9 +23,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.security import get_password_hash, validate_password_strength
 from app.models.organization import Organization
-from app.models.tenancy import OrganizationInvitation
+from app.models.tenancy import OrganizationInvitation, OrganizationMembership
 from app.models.user import User
-from app.services.tenancy import quotas
+from app.services.tenancy import memberships, quotas
 from app.services.tenancy.roles import assert_can_grant
 
 INVITABLE_ROLES = ("user", "admin", "org_admin")
@@ -47,17 +54,22 @@ def invitation_dict(inv: OrganizationInvitation) -> dict[str, Any]:
         "accepted_at": inv.accepted_at.isoformat() if inv.accepted_at else None,
         "revoked_at": inv.revoked_at.isoformat() if inv.revoked_at else None,
         "invited_by": str(inv.invited_by) if inv.invited_by else None,
+        "access_until": inv.access_until.isoformat() if inv.access_until else None,
     }
 
 
 async def create(
-    db: AsyncSession, *, actor: Any, organization_id: UUID, email: str, role: str = "user"
+    db: AsyncSession, *, actor: Any, organization_id: UUID, email: str, role: str = "user",
+    access_until: Optional[datetime] = None,
 ) -> tuple[OrganizationInvitation, str]:
     """An organization administrator invites someone; returns the invitation and its one-time token."""
     if role not in INVITABLE_ROLES:
         raise InvitationError("Invalid role")
     assert_can_grant(actor, role)
-    return await _create(db, actor=actor, organization_id=organization_id, email=email, role=role)
+    if access_until is not None and access_until <= datetime.now(timezone.utc):
+        raise InvitationError("The end date must be in the future")
+    return await _create(db, actor=actor, organization_id=organization_id, email=email, role=role,
+                         access_until=access_until)
 
 
 async def create_owner_invitation(
@@ -72,12 +84,21 @@ async def create_owner_invitation(
 
 
 async def _create(
-    db: AsyncSession, *, actor: Any, organization_id: UUID, email: str, role: str
+    db: AsyncSession, *, actor: Any, organization_id: UUID, email: str, role: str,
+    access_until: Optional[datetime] = None,
 ) -> tuple[OrganizationInvitation, str]:
     email = email.strip().lower()
-    if (await db.execute(select(User.id).where(func.lower(User.email) == email))).first():
-        # Accounts belong to exactly one organization.
-        raise InvitationError("This email already has an account")
+    # Someone with an account elsewhere can be invited (they accept signed
+    # in); only people already in this organization cannot. The answer is
+    # the same whether or not the address has an account somewhere else.
+    if (await db.execute(
+        select(OrganizationMembership.id)
+        .join(User, User.id == OrganizationMembership.user_id)
+        .where(OrganizationMembership.organization_id == organization_id, func.lower(User.email) == email)
+    )).first():
+        raise InvitationError("This person is already a member of the organization")
+    if (await db.execute(select(User.id).where(func.lower(User.email) == email, User.role == "platform"))).first():
+        raise InvitationError("Novera staff accounts cannot join an organization")
     if (await db.execute(select(OrganizationInvitation.id).where(
         OrganizationInvitation.organization_id == organization_id,
         func.lower(OrganizationInvitation.email) == email,
@@ -105,6 +126,7 @@ async def _create(
         invited_by=actor.id,
         created_at=datetime.now(timezone.utc),
         expires_at=datetime.now(timezone.utc) + timedelta(days=settings.invitation_expire_days),
+        access_until=access_until,
     )
     db.add(invitation)
     await db.flush()
@@ -135,7 +157,7 @@ async def accept(
     if not strong:
         raise InvitationError(problem or "Password is too weak")
     if (await db.execute(select(User.id).where(func.lower(User.email) == invitation.email))).first():
-        raise InvitationError("This email already has an account")
+        raise InvitationError("This email already has an account: sign in to accept the invitation")
     if (await db.execute(select(User.id).where(User.username == username))).first():
         raise InvitationError("Username already taken")
     await quotas.ensure_user_capacity(db, invitation.organization_id)
@@ -145,18 +167,44 @@ async def accept(
         username=username,
         hashed_password=get_password_hash(password),
         full_name=full_name,
-        role=invitation.role,
+        role=invitation.role,  # legacy column, see User
         is_active=True,
         # The invitation link went to this address, so ownership is proven.
         is_verified=True,
-        organization_id=invitation.organization_id,
+        organization_id=invitation.organization_id,  # legacy column, see User
         preferences={"theme": "light", "language": "en", "notifications": True},
     )
     db.add(user)
     await db.flush()
+    await memberships.add(db, user=user, organization_id=invitation.organization_id, role=invitation.role,
+                          invited_by=invitation.invited_by, access_until=invitation.access_until)
     invitation.accepted_at = datetime.now(timezone.utc)
     invitation.accepted_user_id = user.id
     return user, invitation
+
+
+async def accept_as(db: AsyncSession, *, token: str, user: User) -> OrganizationInvitation:
+    """``user`` (signed in) accepts an invitation sent to their own address and joins the organization."""
+    invitation = await find_open(db, token, lock=True)
+    if user.email.lower() != invitation.email:
+        # Same answer as a bad token: the invitation is not for this account.
+        raise InvitationError("This invitation is invalid or has expired")
+    if user.is_platform():
+        raise InvitationError("Novera staff accounts cannot join an organization")
+    org = (await db.execute(
+        select(Organization).where(Organization.id == invitation.organization_id)
+    )).scalar_one()
+    if not org.is_active:
+        raise InvitationError("This organization is not active")
+    existing, _ = await memberships.find(db, user.id, invitation.organization_id)
+    if existing is not None:
+        raise InvitationError("You are already a member of this organization")
+    await quotas.ensure_user_capacity(db, invitation.organization_id)
+    await memberships.add(db, user=user, organization_id=invitation.organization_id, role=invitation.role,
+                          invited_by=invitation.invited_by, access_until=invitation.access_until)
+    invitation.accepted_at = datetime.now(timezone.utc)
+    invitation.accepted_user_id = user.id
+    return invitation
 
 
 async def send_email(invitation: OrganizationInvitation, token: str, organization_name: str,

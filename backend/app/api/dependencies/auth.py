@@ -10,7 +10,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
-from app.models.organization import Organization
 from app.models.user import User
 from app.core.principal import Principal
 from app.core.security import decode_token, TokenType
@@ -72,16 +71,9 @@ async def get_current_user(
 
     user_id = _parse_uuid(user_id_str, "user ID in token")
 
-    # One query: the user plus their organization's lifecycle state.
-    result = await db.execute(
-        select(User, Organization.is_active)
-        .outerjoin(Organization, Organization.id == User.organization_id)
-        .where(User.id == user_id)
-    )
-    row = result.first()
-    if row is None:
+    user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if user is None:
         raise _credentials_error()
-    user, organization_active = row
 
     if not user.is_active:
         raise HTTPException(
@@ -89,15 +81,10 @@ async def get_current_user(
             detail="User account is inactive",
         )
 
-    # A suspended organization locks out every member immediately, including
-    # holders of still-valid access tokens. Platform staff belong to no
-    # organization, so they can still reactivate it.
-    if user.organization_id and organization_active is False:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"code": "organization_suspended",
-                    "message": "Your organization is suspended. Contact your administrator."},
-        )
+    # Whether the organization the token names may still be used (suspended,
+    # deactivated, ended) is decided per request by the central access check
+    # (app.services.tenancy.memberships): tenant routes are refused at once,
+    # while the account can still switch to another organization or sign out.
 
     request.state.current_user = user
     return user
@@ -184,6 +171,29 @@ async def get_optional_user(
         return await get_current_user(request, credentials, db)
     except HTTPException:
         return None
+
+
+async def get_optional_organization(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_optional),
+    db: AsyncSession = Depends(get_db),
+) -> Optional[UUID]:
+    """The organization a signed-in person acts in, on endpoints that also work anonymously.
+
+    The one their access token names, and only while their membership there
+    is usable; otherwise None (anonymous, staff, or no usable membership).
+    """
+    from app.services.tenancy import memberships
+
+    user = await get_optional_user(request, credentials, db)
+    if user is None or user.is_platform():
+        return None
+    try:
+        organization_id = UUID(str((decode_token(credentials.credentials) or {}).get("organization_id")))
+    except ValueError:
+        return None
+    membership, organization = await memberships.find(db, user.id, organization_id)
+    return organization.id if memberships.problem_with(membership, organization) is None else None
 
 
 __all__ = [

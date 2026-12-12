@@ -85,7 +85,12 @@ export default function ProfilePage() {
           <p className="truncate text-caption text-ink-muted">{user.email}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Badge tone="outline">{ROLE_LABEL[user.role] ?? user.role}</Badge>
+          {user.role && (
+            <Badge tone="outline">
+              {ROLE_LABEL[user.role] ?? user.role}
+              {user.organization && ` · ${user.organization.display_name || user.organization.name}`}
+            </Badge>
+          )}
           {(user.platform_roles ?? []).map((role) => (
             <Badge key={role} tone="info">{PLATFORM_ROLE_LABEL[role as PlatformRole] ?? role}</Badge>
           ))}

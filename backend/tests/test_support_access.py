@@ -79,6 +79,8 @@ async def _tenant_account(org_id: UUID, role: str) -> User:
                 is_active=True, is_verified=True)
     async with direct_session() as db:
         db.add(user)
+        await db.flush()
+        db.add(canary.membership(user, org_id, role))
         await db.commit()
     return user
 

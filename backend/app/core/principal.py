@@ -7,11 +7,15 @@ central access check (``app.api.dependencies.authorization``) resolves all of
 that once per request into a ``Principal``, and handlers read the caller's
 organization from it, never from the client.
 
-A person acts in the one organization their account belongs to, with their
-account's role. A member of Novera's staff in a support session acts in the
+A person may belong to several organizations (``organization_memberships``);
+a request acts in the one its access token names, with the role their
+membership holds there, while that membership is usable. When it is not
+(deactivated, past its end date, organization suspended) the principal acts
+in no organization and ``organization_problem`` says why, so tenant routes
+are refused with that reason while the account can still switch elsewhere or
+sign out. A member of Novera's staff in a support session acts in the
 organization whose owner approved the grant, with only the grant's
-permissions (``support`` is set). Memberships in several organizations (6e)
-will change only how the principal is resolved, not the handlers that use it.
+permissions (``support`` is set).
 
 A principal exposes the account's identity (``id``, ``email`` ...) under the
 same names as ``User`` so audit records and services take either. It is not
@@ -55,6 +59,9 @@ class Principal:
     platform_roles: frozenset[str] = field(default_factory=frozenset)
     # Set only for a support session.
     support: Optional[SupportContext] = None
+    # Why the organization the token names cannot be used right now, if so
+    # (a ``Problem`` from app.services.tenancy.memberships).
+    organization_problem: Optional[object] = None
 
     # ── the account's identity ─────────────────────────────────────────────
     @property

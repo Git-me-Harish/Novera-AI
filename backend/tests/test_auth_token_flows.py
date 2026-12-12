@@ -15,6 +15,7 @@ from app.db.session import engine
 
 from tests.direct_db import direct_session
 from app.models.organization import Organization
+from app.models.tenancy import OrganizationMembership
 from app.models.user import EmailVerificationToken, PasswordResetToken, RefreshToken, User
 from app.services.auth.auth_service import auth_service
 
@@ -35,6 +36,8 @@ async def user():
         db.add(org)
         await db.flush()
         db.add(account)
+        await db.flush()
+        db.add(OrganizationMembership(organization_id=org.id, user_id=account.id, role="user"))
         await db.commit()
     yield account
     async with direct_session() as db:

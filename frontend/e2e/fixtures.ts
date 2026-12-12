@@ -7,6 +7,12 @@ export const NOW = '2026-11-20T10:00:00.000Z';
 const ago = (hours: number) => new Date(Date.parse(NOW) - hours * 3_600_000).toISOString();
 
 export const ORG_ID = '00000000-0000-4000-8000-000000000001';
+/** A second, fictional organization for people who belong to two. */
+export const OTHER_ORG_ID = '00000000-0000-4000-8000-000000000002';
+export const ORGANIZATIONS = {
+  acme: { id: ORG_ID, name: 'acme-lending', display_name: 'Acme Lending' },
+  river: { id: OTHER_ORG_ID, name: 'riverside-credit', display_name: 'Riverside Credit' },
+};
 
 /** Mirrors app.core.permissions: what an owner and a member may do. */
 export const OWNER_PERMISSIONS = [

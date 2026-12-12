@@ -19,7 +19,7 @@ from tests.direct_db import direct_session
 from app.models.document import Document
 from app.models.organization import Organization
 from app.models.platform import PlatformRoleAssignment
-from app.models.tenancy import AuditEvent, OrganizationInvitation
+from app.models.tenancy import AuditEvent, OrganizationInvitation, OrganizationMembership
 from app.models.user import RefreshToken, User
 
 API = "/api/v1"
@@ -30,9 +30,13 @@ async def _make_user(org_id, role="user", tag=None, active=True):
     tag = tag or uuid4().hex[:10]
     user = User(id=uuid4(), email=f"{role}-{tag}@example.com", username=f"{role}-{tag}",
                 hashed_password=get_password_hash(PASSWORD), organization_id=org_id,
-                role=role, is_active=active, is_verified=True)
+                role=role, is_active=True, is_verified=True)
     async with direct_session() as db:
         db.add(user)
+        await db.flush()
+        if org_id is not None:
+            db.add(OrganizationMembership(organization_id=org_id, user_id=user.id, role=role,
+                                          is_active=active))
         await db.commit()
     return user
 
@@ -48,7 +52,7 @@ async def _make_platform_account(*roles):
 def _token(user) -> dict:
     from app.core.security import create_access_token
 
-    token = create_access_token(data={"sub": str(user.id), "email": user.email, "role": user.role,
+    token = create_access_token(data={"sub": str(user.id), "email": user.email,
                                       "organization_id": str(user.organization_id) if user.organization_id else None})
     return {"Authorization": f"Bearer {token}"}
 
@@ -96,7 +100,14 @@ async def http(world):
 
 async def _role(user_id):
     async with direct_session() as db:
-        return (await db.execute(select(User.role).where(User.id == user_id))).scalar_one()
+        return (await db.execute(select(OrganizationMembership.role)
+                                 .where(OrganizationMembership.user_id == user_id))).scalar_one()
+
+
+async def _active(user_id):
+    async with direct_session() as db:
+        return (await db.execute(select(OrganizationMembership.is_active)
+                                 .where(OrganizationMembership.user_id == user_id))).scalar_one()
 
 
 # ── privilege escalation ─────────────────────────────────────────────────────
@@ -123,7 +134,7 @@ async def test_org_admin_cannot_touch_another_organization(world, http):
         assert response.status_code == 404, response.text
     async with direct_session() as db:
         other = (await db.execute(select(User).where(User.id == world.other_admin.id))).scalar_one()
-    assert other.is_active
+    assert other.is_active and await _active(world.other_admin.id)
 
 
 async def test_org_admin_cannot_take_over_a_platform_account(world, http):
@@ -160,7 +171,7 @@ async def test_the_platform_account_cannot_act_inside_an_organization(world, htt
         assert response.status_code == 403, f"{method} {url}: {response.status_code}"
     async with direct_session() as db:
         member = (await db.execute(select(User).where(User.id == world.member.id))).scalar_one()
-    assert member.is_active
+    assert member.is_active and await _active(world.member.id)
 
 
 async def test_deleting_a_user_keeps_the_documents_they_uploaded(world, http):
@@ -273,13 +284,22 @@ async def test_invitation_lifecycle(world, http):
 
 
 async def test_invitation_rules(world, http):
-    # Org admins cannot hand out org_admin; existing accounts cannot be invited.
+    # Org admins cannot hand out org_admin; members and staff cannot be invited;
+    # an account in another organization can (it joins on accepting, signed in).
     escalate = await http.post(f"{API}/organization/invitations", headers=_token(world.admin),
                                json={"email": f"x-{uuid4().hex[:6]}@example.com", "role": "org_admin"})
     assert escalate.status_code == 403
-    existing = await http.post(f"{API}/organization/invitations", headers=_token(world.admin),
-                               json={"email": world.other_admin.email})
-    assert existing.status_code == 409
+    for email in (world.member.email, world.root.email):
+        refused = await http.post(f"{API}/organization/invitations", headers=_token(world.admin),
+                                  json={"email": email})
+        assert refused.status_code == 409, email
+    elsewhere = await http.post(f"{API}/organization/invitations", headers=_token(world.admin),
+                                json={"email": world.other_admin.email})
+    assert elsewhere.status_code == 201, elsewhere.text
+    # Accepting it as a new account is refused: the owner of that email must sign in.
+    elsewhere_token = elsewhere.json()["invite_url"].split("token=")[1]
+    assert (await http.post(f"{API}/auth/invitations/accept", json={
+        "token": elsewhere_token, "username": f"dup{uuid4().hex[:6]}", "password": PASSWORD})).status_code == 400
     member = await http.post(f"{API}/organization/invitations", headers=_token(world.member),
                              json={"email": f"x-{uuid4().hex[:6]}@example.com"})
     assert member.status_code == 403

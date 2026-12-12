@@ -10,7 +10,7 @@ from loguru import logger
 import secrets
 from app.models.user import User, RefreshToken, PasswordResetToken, EmailVerificationToken
 from app.services.email.email_service import email_service
-from sqlalchemy.orm import selectinload 
+from app.services.tenancy import memberships
 
 from app.core.security import (
     verify_password,
@@ -109,7 +109,7 @@ class AuthService:
                 role=role,
                 is_active=True,
                 is_verified=False,
-                organization_id=organization_id,  # ORGANIZATION ASSIGNMENT
+                organization_id=organization_id,  # legacy column, see User
                 preferences={
                     "theme": "light",
                     "language": "en",
@@ -118,8 +118,10 @@ class AuthService:
             )
             
             db.add(user)
+            await db.flush()
+            await memberships.add(db, user=user, organization_id=organization_id, role=role)
             await db.commit()
-            await db.refresh(user, ['organization'])
+            await db.refresh(user)
 
             await self.send_verification_email(
                 user_id=user.id,
@@ -155,12 +157,7 @@ class AuthService:
         Returns:
             Tuple of (success, user, error_message)
         """
-        # Get user by email WITH organization eagerly loaded
-        result = await db.execute(
-            select(User)
-            .options(selectinload(User.organization))
-            .where(User.email == email.lower())
-        )
+        result = await db.execute(select(User).where(User.email == email.lower()))
         user = result.scalar_one_or_none()
         
         if not user:
@@ -177,8 +174,12 @@ class AuthService:
         if not user.is_active:
             return False, None, "Account is deactivated"
 
-        if user.organization is not None and not user.organization.is_active:
-            return False, None, "Your organization is suspended. Contact your administrator."
+        # Somewhere to act in: a usable membership (said only after the
+        # password matched, so it reveals nothing about the account).
+        if not user.is_platform():
+            _, problem = await memberships.landing(db, user)
+            if problem is not None:
+                return False, None, problem.message
         
         # Update last login
         user.last_login = datetime.now(timezone.utc)
@@ -188,35 +189,52 @@ class AuthService:
         
         return True, user, None
     
+    async def acting_organization(self, user: User, db: AsyncSession,
+                                  wanted: Optional[UUID] = None) -> Tuple[Optional[UUID], Optional[str]]:
+        """The organization a new access token acts in: ``wanted`` if usable, else where the person lands.
+
+        Returns (organization id, None), or (None, why) when there is none.
+        Platform staff act in none and that is not a problem.
+        """
+        if user.is_platform():
+            return None, None
+        if wanted is not None:
+            membership, organization = await memberships.find(db, user.id, wanted)
+            if memberships.problem_with(membership, organization) is None:
+                return organization.id, None
+        landed, problem = await memberships.landing(db, user)
+        if landed is None:
+            return None, problem.message
+        return landed[1].id, None
+
+    def _access_token(self, user: User, organization_id: Optional[UUID]) -> str:
+        """An access token acting in ``organization_id``. The role is not in it: it is read from the membership on every request."""
+        return create_access_token(data={
+            "sub": str(user.id),
+            "email": user.email,
+            "organization_id": str(organization_id) if organization_id else None,
+        })
+
     async def create_tokens(
         self,
         user: User,
         db: AsyncSession,
         user_agent: Optional[str] = None,
-        ip_address: Optional[str] = None
+        ip_address: Optional[str] = None,
+        organization_id: Optional[UUID] = None,
     ) -> dict:
+        """Access and refresh tokens for ``user``, acting in ``organization_id`` or where they land.
+
+        The access token names the organization the person acts in; the
+        refresh token belongs to the account. The organization becomes the
+        one they land in next time.
         """
-        Create access and refresh tokens for user.
-        Include role AND organization_id in JWT payload for RBAC and multi-tenancy.
-        
-        Args:
-            user: User object
-            db: Database session
-            user_agent: User agent string
-            ip_address: IP address
-            
-        Returns:
-            Dictionary with access_token, refresh_token, and metadata
-        """
-        # Create access token with role AND organization_id
-        access_token = create_access_token(
-            data={
-                "sub": str(user.id),
-                "email": user.email,
-                "role": user.role,
-                "organization_id": str(user.organization_id) if user.organization_id else None
-            }
-        )
+        acting, problem = await self.acting_organization(user, db, organization_id)
+        if problem is not None:
+            raise PermissionError(problem)
+        if acting is not None:
+            user.last_organization_id = acting
+        access_token = self._access_token(user, acting)
         
         # Create refresh token
         refresh_token_str = create_refresh_token(
@@ -235,20 +253,38 @@ class AuthService:
         db.add(refresh_token)
         await db.commit()
 
-        from app.services.auth.principals import account_view, resolve
+        from app.services.auth.principals import describe, resolve
 
         return {
             "access_token": access_token,
             "refresh_token": refresh_token_str,
             "token_type": "bearer",
             "expires_in": settings.access_token_expire_minutes * 60,
-            "user": account_view(await resolve(db, user)),
+            "user": await describe(db, await resolve(db, user, acting)),
+        }
+
+    async def switch_organization(self, user: User, organization_id: UUID, db: AsyncSession) -> dict:
+        """A new access token acting in ``organization_id``; refused unless the person's membership there is usable."""
+        from app.services.auth.principals import describe, resolve
+
+        membership, organization = await memberships.find(db, user.id, organization_id)
+        problem = memberships.problem_with(membership, organization)
+        if problem is not None:
+            raise PermissionError(problem.message)
+        user.last_organization_id = organization.id
+        await db.commit()
+        return {
+            "access_token": self._access_token(user, organization.id),
+            "token_type": "bearer",
+            "expires_in": settings.access_token_expire_minutes * 60,
+            "user": await describe(db, await resolve(db, user, organization.id)),
         }
     
     async def refresh_access_token(
         self,
         refresh_token_str: str,
-        db: AsyncSession
+        db: AsyncSession,
+        organization_id: Optional[UUID] = None,
     ) -> Tuple[bool, Optional[dict], Optional[str]]:
         """
         Refresh access token using refresh token.
@@ -296,30 +332,19 @@ class AuthService:
         if not user or not user.is_active:
             return False, None, "User not found or inactive"
 
-        # Refresh must not outlive an organization suspension.
-        if user.organization_id:
-            from app.models.organization import Organization
+        # The organization the tab was acting in, if the person may still act
+        # there; otherwise where they land (the app notices the change). No
+        # usable membership at all ends the session, so a refresh cannot
+        # outlive a suspension, deactivation or end date.
+        acting, problem = await self.acting_organization(user, db, organization_id)
+        if problem is not None:
+            return False, None, problem
 
-            org_active = (await db.execute(
-                select(Organization.is_active).where(Organization.id == user.organization_id)
-            )).scalar_one_or_none()
-            if org_active is False:
-                return False, None, "Organization is suspended"
-        
-        # Create new access token with role AND organization_id
-        access_token = create_access_token(
-            data={
-                "sub": str(user.id),
-                "email": user.email,
-                "role": user.role,
-                "organization_id": str(user.organization_id) if user.organization_id else None
-            }
-        )
-        
         return True, {
-            "access_token": access_token,
+            "access_token": self._access_token(user, acting),
             "token_type": "bearer",
-            "expires_in": settings.access_token_expire_minutes * 60
+            "expires_in": settings.access_token_expire_minutes * 60,
+            "organization_id": str(acting) if acting else None,
         }, None
     
     async def revoke_refresh_token(

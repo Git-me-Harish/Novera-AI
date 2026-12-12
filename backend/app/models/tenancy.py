@@ -1,10 +1,10 @@
-"""Organization membership invitations and the audit log."""
+"""Organization memberships, invitations and the audit log."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import Column, DateTime, ForeignKey, Index, String, func, text
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, String, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from app.db.session import Base
@@ -12,6 +12,51 @@ from app.db.session import Base
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+class OrganizationMembership(Base):
+    """A person's place in one organization: the role they hold there.
+
+    One account may belong to several organizations, with a different role in
+    each. A request acts in exactly one of them (the organization named in its
+    access token), and only while the membership is usable: active, not past
+    ``access_until``, in an active organization, for an active account.
+
+    ``is_active`` is per organization: an administrator deactivating someone
+    affects only their own organization. ``access_until`` is an optional end
+    date the owner or an administrator sets (a contractor, say); after it the
+    membership stops working on its own and can be extended.
+
+    No row-level security: a person's memberships span organizations (the
+    organization switcher lists them), so every query names the user or the
+    organization explicitly.
+    """
+
+    __tablename__ = "organization_memberships"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    organization_id = Column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    role = Column(String(20), nullable=False, default="user")
+    is_active = Column(Boolean, nullable=False, default=True, server_default="true")
+    access_until = Column(DateTime(timezone=True), nullable=True)
+    invited_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow, server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow, server_default=func.now(),
+                        onupdate=_utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("organization_id", "user_id", name="uq_org_memberships_org_user"),
+        CheckConstraint("role IN ('org_admin', 'admin', 'user')", name="ck_org_memberships_role"),
+        Index("ix_org_memberships_user", "user_id"),
+    )
+
+    def usable(self, now: datetime | None = None) -> bool:
+        """Active and not past its end date. The organization and the account are checked by the caller."""
+        now = now or _utcnow()
+        return bool(self.is_active) and (self.access_until is None or self.access_until > now)
 
 
 class OrganizationInvitation(Base):
@@ -36,6 +81,8 @@ class OrganizationInvitation(Base):
     accepted_at = Column(DateTime(timezone=True), nullable=True)
     accepted_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     revoked_at = Column(DateTime(timezone=True), nullable=True)
+    # The membership's end date once accepted (optional).
+    access_until = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         # One open invitation per email per organization.

@@ -18,7 +18,7 @@ import re
 from app.db.session import get_db
 from app.models.user import User
 from app.models.customization import OrganizationCustomization
-from app.api.dependencies.auth import get_current_admin_user, get_optional_user
+from app.api.dependencies.auth import get_current_admin_user, get_optional_organization
 from app.core.principal import Principal
 from app.models.organization import Organization
 from sqlalchemy import and_
@@ -925,16 +925,16 @@ async def export_customization(
 @router.get("/customization/current", response_model=dict)
 async def get_current_customization(
     db: AsyncSession = Depends(get_db),
-    user: Optional[User] = Depends(get_optional_user)
+    acting_organization: Optional[UUID] = Depends(get_optional_organization),
 ):
     """
-    Branding for the signed-in person's organization.
+    Branding for the organization the signed-in person acts in.
 
     Before sign-in, the organization named by PUBLIC_BRANDING_ORGANIZATION_ID
     (when set and active), otherwise neutral Novera branding. It is never
     looked up by name.
     """
-    organization_id = user.organization_id if user and user.organization_id else None
+    organization_id = acting_organization
     if organization_id is None and settings.public_branding_organization_id:
         organization_id = (await db.execute(
             select(Organization.id).where(

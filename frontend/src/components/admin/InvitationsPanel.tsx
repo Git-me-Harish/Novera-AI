@@ -12,6 +12,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { Badge, Button, Card, EmptyState, Field, IconButton, Input, Menu, Notice, Select, Skeleton } from '../../ui';
 import { toast } from '../../utils/toast';
 import { ROLE_HINT, ROLE_LABEL, grantableRoles } from './roles';
+import { ACCESS_UNTIL_HINT, accessUntilFromDay, earliestDay } from './accessUntil';
 
 /** Invite people by email and manage the invitations still pending. */
 export default function InvitationsPanel({ onChanged }: { onChanged?: () => void }) {
@@ -19,6 +20,7 @@ export default function InvitationsPanel({ onChanged }: { onChanged?: () => void
   const roles = grantableRoles(user) as InvitableRole[];
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<InvitableRole>('user');
+  const [until, setUntil] = useState('');
   const [sending, setSending] = useState(false);
   const [pending, setPending] = useState<Invitation[] | null>(null);
   const [usage, setUsage] = useState<OrganizationUsage | null>(null);
@@ -55,8 +57,9 @@ export default function InvitationsPanel({ onChanged }: { onChanged?: () => void
     event.preventDefault();
     setSending(true);
     try {
-      after(await api.createInvitation(email.trim(), role));
+      after(await api.createInvitation(email.trim(), role, accessUntilFromDay(until)));
       setEmail('');
+      setUntil('');
     } catch (err) {
       toast.error(errorMessage(err, 'Could not send the invitation'));
     } finally {
@@ -98,14 +101,17 @@ export default function InvitationsPanel({ onChanged }: { onChanged?: () => void
   return (
     <div className="space-y-6">
       <Card>
-        <form onSubmit={invite} className="grid gap-4 md:grid-cols-[1fr_14rem_auto] md:items-start">
-          <Field label="Email" hint="They choose their own password. The link works once and expires.">
+        <form onSubmit={invite} className="grid gap-4 md:grid-cols-[1fr_12rem_11rem_auto] md:items-start">
+          <Field label="Email" hint="New people choose a password; someone with an account signs in to accept. The link works once and expires.">
             <Input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" placeholder="name@company.com" />
           </Field>
           <Field label="Role" hint={ROLE_HINT[role]}>
             <Select value={role} onChange={(e) => setRole(e.target.value as InvitableRole)}>
               {roles.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
             </Select>
+          </Field>
+          <Field label="Access until" optional hint={ACCESS_UNTIL_HINT}>
+            <Input type="date" value={until} min={earliestDay()} onChange={(e) => setUntil(e.target.value)} />
           </Field>
           <Button type="submit" className="md:mt-7" loading={sending} disabled={full || !email.trim()} leading={<Mail className="h-4 w-4" />}>
             Invite
@@ -155,6 +161,7 @@ export default function InvitationsPanel({ onChanged }: { onChanged?: () => void
                     <p className="text-caption text-ink-muted">
                       Invited {formatDistanceToNow(new Date(inv.created_at), { addSuffix: true })} · expires{' '}
                       {formatDistanceToNow(new Date(inv.expires_at), { addSuffix: true })}
+                      {inv.access_until && ` · access until ${new Date(inv.access_until).toLocaleDateString()}`}
                     </p>
                   </div>
                   <Badge>{ROLE_LABEL[inv.role] ?? inv.role}</Badge>

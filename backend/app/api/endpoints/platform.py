@@ -28,7 +28,7 @@ from app.core.principal import Principal
 from app.db.session import get_db
 from app.models.customization import OrganizationCustomization
 from app.models.organization import Organization
-from app.models.tenancy import OrganizationInvitation
+from app.models.tenancy import OrganizationInvitation, OrganizationMembership
 from app.models.user import User
 from app.services.platform import organizations as orgs
 from app.services.platform import staff
@@ -59,13 +59,13 @@ async def _organization(db: AsyncSession, organization_id: UUID, *, lock: bool =
     return org
 
 
-async def _member(db: AsyncSession, org: Organization, user_id: UUID) -> User:
-    user = (await db.execute(
-        select(User).where(User.id == user_id, User.organization_id == org.id).with_for_update()
-    )).scalar_one_or_none()
-    if user is None:
+async def _member(db: AsyncSession, org: Organization, user_id: UUID) -> tuple[User, OrganizationMembership]:
+    row = (await db.execute(
+        orgs.members_of(org.id).where(User.id == user_id).with_for_update(of=OrganizationMembership)
+    )).first()
+    if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Member not found")
-    return user
+    return row[0], row[1]
 
 
 async def _organization_view(db: AsyncSession, org: Organization) -> dict:
@@ -196,12 +196,13 @@ async def get_organization(
 ):
     org = await _organization(db, organization_id)
     owners = (await db.execute(
-        select(User).where(User.organization_id == org.id, User.role == orgs.OWNER).order_by(User.created_at)
-    )).scalars().all()
+        orgs.members_of(org.id).where(OrganizationMembership.role == orgs.OWNER)
+        .order_by(OrganizationMembership.created_at)
+    )).all()
     return {
         **await _organization_view(db, org),
         "quotas": quotas.limits_view(org, await orgs.usage(db, org.id)),
-        "owners": [orgs.member_dict(owner) for owner in owners],
+        "owners": [orgs.member_dict(user, membership) for user, membership in owners],
     }
 
 
@@ -339,15 +340,16 @@ async def list_members(
 ):
     """Who belongs to the organization (to appoint an owner): identity and status only."""
     org = await _organization(db, organization_id)
-    query = select(User).where(User.organization_id == org.id)
+    query = orgs.members_of(org.id)
     if search:
         pattern = f"%{search.strip()}%"
         query = query.where(or_(User.email.ilike(pattern), User.full_name.ilike(pattern)))
     total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar_one()
     people = (await db.execute(
-        query.order_by((User.role == orgs.OWNER).desc(), User.created_at, User.id).offset(skip).limit(limit)
-    )).scalars().all()
-    return {"total": total, "items": [orgs.member_dict(person) for person in people]}
+        query.order_by((OrganizationMembership.role == orgs.OWNER).desc(), OrganizationMembership.created_at,
+                       User.id).offset(skip).limit(limit)
+    )).all()
+    return {"total": total, "items": [orgs.member_dict(user, membership) for user, membership in people]}
 
 
 @router.post("/organizations/{organization_id}/owners")
@@ -359,19 +361,19 @@ async def appoint_owner(
     principal: Principal = Depends(MANAGE),
 ):
     org = await _organization(db, organization_id, lock=True)
-    member = await _member(db, org, body.user_id)
-    if member.role == orgs.OWNER:
+    member, membership = await _member(db, org, body.user_id)
+    if membership.role == orgs.OWNER:
         raise HTTPException(status.HTTP_409_CONFLICT, "This member is already an owner")
-    if not member.is_active:
+    if not membership.usable() or not member.is_active:
         raise HTTPException(status.HTTP_409_CONFLICT, "Reactivate this member before appointing them owner")
     audit.record_staff_action(db, Action.ORG_OWNER_APPOINTED, actor=principal, organization_id=org.id,
                               target_type="user", target_id=member.id,
-                              details={"email": member.email, "from": member.role, "to": orgs.OWNER},
+                              details={"email": member.email, "from": membership.role, "to": orgs.OWNER},
                               request=request)
-    member.role = orgs.OWNER
-    member.updated_at = datetime.now(timezone.utc)
+    membership.role = orgs.OWNER
+    membership.updated_at = datetime.now(timezone.utc)
     await db.commit()
-    return orgs.member_dict(member)
+    return orgs.member_dict(member, membership)
 
 
 @router.delete("/organizations/{organization_id}/owners/{user_id}")
@@ -384,20 +386,20 @@ async def remove_owner(
 ):
     """The owner stays in the organization as an administrator. Another active owner must remain."""
     org = await _organization(db, organization_id, lock=True)
-    member = await _member(db, org, user_id)
-    if member.role != orgs.OWNER:
+    member, membership = await _member(db, org, user_id)
+    if membership.role != orgs.OWNER:
         raise HTTPException(status.HTTP_409_CONFLICT, "This member is not an owner")
-    if member.is_active and await orgs.other_active_owners(db, org.id, excluding=member.id) == 0:
+    if membership.usable() and await orgs.other_active_owners(db, org.id, excluding=member.id) == 0:
         raise HTTPException(status.HTTP_409_CONFLICT,
                             "The organization must keep an active owner: appoint another owner first")
     audit.record_staff_action(db, Action.ORG_OWNER_REMOVED, actor=principal, organization_id=org.id,
                               target_type="user", target_id=member.id,
                               details={"email": member.email, "from": orgs.OWNER, "to": "admin"},
                               request=request)
-    member.role = "admin"
-    member.updated_at = datetime.now(timezone.utc)
+    membership.role = "admin"
+    membership.updated_at = datetime.now(timezone.utc)
     await db.commit()
-    return orgs.member_dict(member)
+    return orgs.member_dict(member, membership)
 
 
 async def _sent_owner_invitation(invitation: OrganizationInvitation, token: str, org: Organization) -> dict:

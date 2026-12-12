@@ -57,12 +57,13 @@ async def test_names_appear_only_when_asked(world, tmp_path):
 
 async def test_a_mismatched_row_is_reported(world, tmp_path):
     async with direct_session() as db:
-        # Birch's document, uploaded by someone in Acme: the kind of row a migration must not strand.
-        await db.execute(text("UPDATE documents SET uploaded_by = :u WHERE id = :d"),
-                         {"u": world.acme.owner.id, "d": world.birch.document.id})
+        # A Birch conversation owned by someone who is not a Birch member: the
+        # kind of row a migration must not strand.
+        await db.execute(text("UPDATE conversations SET user_id = :u WHERE id = :c"),
+                         {"u": world.acme.owner.id, "c": world.birch.conversation.id})
         await db.commit()
     report = await tenancy_inventory.run(show_names=False, upload_dir=str(tmp_path))
-    assert report["consistency_checks"]["documents_uploaded_by_someone_in_another_org"] >= 1
+    assert report["consistency_checks"]["conversations_owned_by_someone_not_a_member"] >= 1
 
 
 async def test_its_transaction_cannot_write(world, tmp_path, monkeypatch):

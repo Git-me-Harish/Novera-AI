@@ -5,11 +5,11 @@ import hashlib
 import re
 import secrets
 from typing import Optional
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies.auth import (
@@ -27,7 +27,6 @@ from app.models.organization import Organization
 from app.models.user import User
 from app.services.auth import principals
 from app.services.auth.auth_service import auth_service
-from app.services.auth.principals import account_view
 from app.services.tenancy import audit
 from app.services.tenancy.audit import Action
 
@@ -54,6 +53,12 @@ class LoginRequest(BaseModel):
 
 class RefreshTokenRequest(BaseModel):
     refresh_token: str
+    # The organization the tab is acting in; kept if the person may still act there.
+    organization_id: Optional[UUID] = None
+
+
+class SwitchOrganizationRequest(BaseModel):
+    organization_id: UUID
 
 
 class ChangePasswordRequest(BaseModel):
@@ -99,6 +104,16 @@ class TokenRefreshResponse(BaseModel):
     access_token: str
     token_type: str
     expires_in: int
+    # The organization the new token acts in (different from the one asked
+    # for when the person may no longer act there).
+    organization_id: Optional[str] = None
+
+
+class SwitchOrganizationResponse(BaseModel):
+    access_token: str
+    token_type: str
+    expires_in: int
+    user: dict
 
 
 class UserResponse(BaseModel):
@@ -107,7 +122,9 @@ class UserResponse(BaseModel):
     username: str
     full_name: Optional[str]
     avatar_url: Optional[str]
-    role: str
+    # The role held in the organization the request acts in; null when it
+    # acts in none (see organization_problem).
+    role: Optional[str] = None
     is_active: bool
     is_verified: bool
     created_at: str
@@ -115,6 +132,11 @@ class UserResponse(BaseModel):
     preferences: Optional[dict] = {}
     metadata: Optional[dict] = {}
     organization_id: Optional[str] = None
+    organization: Optional[dict] = None
+    # The organizations this person may switch to (none for staff).
+    organizations: list[dict] = []
+    # Why the organization the token names cannot be used, if so.
+    organization_problem: Optional[dict] = None
     # What this account may do (app.core.permissions), so the app offers
     # only what the server allows. The server checks every request anyway.
     permissions: list[str] = []
@@ -211,12 +233,50 @@ async def preview_invitation(token: str, db: AsyncSession = Depends(get_db)):
     org = (await db.execute(select(Organization).where(Organization.id == invitation.organization_id))).scalar_one()
     if not org.is_active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This invitation is invalid or has expired")
+    # Whether to ask for a new password or a sign-in. Only the holder of the
+    # token (sent to that address) learns whether the address has an account.
+    existing = (await db.execute(
+        select(User.id).where(func.lower(User.email) == invitation.email)
+    )).first() is not None
     return {
         "email": invitation.email,
         "role": invitation.role,
         "organization": org.display_name,
         "expires_at": invitation.expires_at.isoformat(),
+        "access_until": invitation.access_until.isoformat() if invitation.access_until else None,
+        "existing_account": existing,
     }
+
+
+class SignedInInvitationAccept(BaseModel):
+    token: str = Field(..., min_length=20, max_length=200)
+
+
+@router.post("/auth/invitations/accept-signed-in", response_model=SwitchOrganizationResponse)
+async def accept_invitation_signed_in(
+    request: SignedInInvitationAccept,
+    http_request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Someone with an account accepts an invitation sent to their address, and acts in that organization."""
+    from app.services.tenancy import invitations
+    from app.services.tenancy.quotas import QuotaExceeded
+
+    try:
+        invitation = await invitations.accept_as(db, token=request.token, user=current_user)
+    except invitations.InvitationError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    except QuotaExceeded as exc:
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=exc.as_detail())
+    audit.record(db, Action.INVITATION_ACCEPTED,
+                 actor=audit.acting(current_user, invitation.organization_id, invitation.role),
+                 target_type="invitation", target_id=invitation.id,
+                 details={"role": invitation.role, "existing_account": True}, request=http_request)
+    await db.commit()
+    return await auth_service.switch_organization(current_user, invitation.organization_id, db)
 
 
 @router.post("/auth/invitations/accept", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
@@ -239,12 +299,12 @@ async def accept_invitation(
     except QuotaExceeded as exc:
         await db.rollback()
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=exc.as_detail())
-    audit.record(db, Action.INVITATION_ACCEPTED, actor=user, organization_id=user.organization_id,
-                 target_type="invitation", target_id=invitation.id, details={"role": user.role},
+    audit.record(db, Action.INVITATION_ACCEPTED,
+                 actor=audit.acting(user, invitation.organization_id, invitation.role),
+                 target_type="invitation", target_id=invitation.id, details={"role": invitation.role},
                  request=http_request)
     await db.commit()
-    await db.refresh(user, ["organization"])
-    return await auth_service.create_tokens(user, db)
+    return await auth_service.create_tokens(user, db, organization_id=invitation.organization_id)
 
 
 @router.post("/auth/login", response_model=TokenResponse)
@@ -298,13 +358,18 @@ async def login(
         await redis_manager.delete(email_key)
     except Exception:
         pass
-    audit.record(db, Action.LOGIN, actor=user, request=http_request)
-    return await auth_service.create_tokens(
+    tokens = await auth_service.create_tokens(
         user,
         db,
         user_agent=http_request.headers.get("user-agent"),
         ip_address=client_ip(http_request),
     )
+    view = tokens["user"]
+    # Recorded in the organization the person landed in (the platform log for staff).
+    audit.record(db, Action.LOGIN, actor=user if user.is_platform() else
+                 audit.acting(user, view["organization_id"], view["role"]), request=http_request)
+    await db.commit()
+    return tokens
 
 
 @router.post("/auth/refresh", response_model=TokenRefreshResponse)
@@ -316,6 +381,7 @@ async def refresh_token(
     success, tokens, error = await auth_service.refresh_access_token(
         refresh_token_str=request.refresh_token,
         db=db,
+        organization_id=request.organization_id,
     )
 
     if not success:
@@ -342,9 +408,39 @@ async def logout(
 @router.get("/auth/me", response_model=UserResponse)
 async def get_current_user_info(
     principal: Principal = Depends(get_principal),
+    db: AsyncSession = Depends(get_db),
 ):
-    """The signed-in account and what it may do."""
-    return account_view(principal)
+    """The signed-in account, where it acts and what it may do, and the organizations it can switch to."""
+    return await principals.describe(db, principal)
+
+
+@router.get("/auth/organizations")
+async def list_my_organizations(
+    principal: Principal = Depends(get_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    """The organizations the signed-in person may act in (for the switcher)."""
+    view = await principals.describe(db, principal)
+    return {"items": view["organizations"], "current": view["organization_id"]}
+
+
+@router.post("/auth/switch-organization", response_model=SwitchOrganizationResponse)
+async def switch_organization(
+    request: SwitchOrganizationRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """A new access token acting in another of the person's organizations.
+
+    Refused (403) unless their membership there is usable. The same answer
+    for an organization they never belonged to, so it reveals nothing.
+    """
+    if current_user.is_platform():
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Staff accounts act in no organization")
+    try:
+        return await auth_service.switch_organization(current_user, request.organization_id, db)
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
 
 
 @router.put("/auth/profile", response_model=UserResponse)
@@ -352,6 +448,7 @@ async def update_profile(
     request: UpdateProfileRequest,
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(get_principal),
 ):
     """Update the current user's profile."""
     success, user, error = await auth_service.update_user_profile(
@@ -366,7 +463,7 @@ async def update_profile(
     if not success:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error)
 
-    return account_view(await principals.resolve(db, user))
+    return await principals.describe(db, await principals.resolve(db, user, principal.organization_id))
 
 
 @router.post("/auth/change-password")
