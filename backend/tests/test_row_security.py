@@ -35,6 +35,7 @@ from app.models.conversation import Conversation
 from app.models.document import Chunk, ChunkEditHistory
 from app.models.response_cache import ResponseCacheEntry
 from app.services.embedding.embedding_service import embedding_service
+from app.services.knowledge import KnowledgeScope
 from tests import canary
 
 
@@ -229,11 +230,11 @@ async def test_search_without_its_organization_filter_still_returns_only_own_chu
 
     # Proof the mutation bites: with row security lifted, the foreign chunk is found.
     async with system_session("test: confirm the filter is really gone") as db:
-        assert await search(world.birch.marker, db, world.acme.org.id)
+        assert await search(world.birch.marker, db, KnowledgeScope.everything(world.acme.org.id))
     # Bound to Acme, the database still hides Birch's chunk.
     async with organization_session(world.acme.org.id) as db:
-        assert await search(world.birch.marker, db, world.acme.org.id) == []
-        own = await search(world.acme.marker, db, world.acme.org.id)
+        assert await search(world.birch.marker, db, KnowledgeScope.everything(world.acme.org.id)) == []
+        own = await search(world.acme.marker, db, KnowledgeScope.everything(world.acme.org.id))
     assert [str(c.get("chunk_id") or c.get("id")) for c in own] == [str(world.acme.chunk.id)]
 
 

@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.rag_trace import get_current_trace, hash_value
 from app.services.embedding.embedding_service import embedding_service
+from app.services.knowledge.scope import KnowledgeScope
 from app.services.retrieval.keyword_search import keyword_search_service
 from app.services.retrieval.vector_search import vector_search_service
 
@@ -59,7 +60,7 @@ class HybridSearchService:
         self,
         query: str,
         db: AsyncSession,
-        organization_id: UUID,
+        scope: KnowledgeScope,
         top_k: Optional[int] = None,
         use_semantic: bool = True,
         use_keyword: bool = True,
@@ -77,7 +78,7 @@ class HybridSearchService:
                 return []
             started = time.perf_counter()
             rows = await keyword_search_service.search_keywords(
-                query=query, db=db, organization_id=organization_id, top_k=k,
+                query=query, db=db, scope=scope, top_k=k,
                 doc_type=doc_type, department=department, document_filter=document_filter,
             )
             _stage("keyword_search", started, results=len(rows))
@@ -92,7 +93,7 @@ class HybridSearchService:
         if vector is not None:
             started = time.perf_counter()
             semantic_results = await vector_search_service.search_similar_chunks(
-                query_embedding=vector, db=db, organization_id=organization_id, top_k=k * 2,
+                query_embedding=vector, db=db, scope=scope, top_k=k * 2,
                 doc_type=doc_type, department=department, document_filter=document_filter,
             )
             _stage("vector_search", started, results=len(semantic_results))
@@ -140,7 +141,7 @@ class HybridSearchService:
         self,
         query: str,
         db: AsyncSession,
-        organization_id: UUID,
+        scope: KnowledgeScope,
         top_k: Optional[int] = None,
         expand_neighbors: bool = True,
         use_semantic: bool = True,
@@ -158,7 +159,7 @@ class HybridSearchService:
         for all top hits in a single query.
         """
         results = await self.search(
-            query=query, db=db, organization_id=organization_id, top_k=top_k,
+            query=query, db=db, scope=scope, top_k=top_k,
             use_semantic=use_semantic, use_keyword=use_keyword, doc_type=doc_type,
             department=department, document_filter=document_filter,
             boost_documents=boost_documents, query_embedding=query_embedding,
@@ -167,7 +168,7 @@ class HybridSearchService:
             return results
         started = time.perf_counter()
         top_ids = [r["chunk_id"] for r in results[:EXPAND_TOP]]
-        neighbours = await vector_search_service.get_neighbors_batch(top_ids, db, organization_id)
+        neighbours = await vector_search_service.get_neighbors_batch(top_ids, db, scope)
         expanded: List[Dict[str, Any]] = []
         seen: set[str] = set()
         for result in results:

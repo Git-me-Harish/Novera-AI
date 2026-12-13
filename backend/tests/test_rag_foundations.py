@@ -22,6 +22,7 @@ from app.services.embedding.embedding_service import (
 from app.evaluation.anchor_golden import best_quote
 from app.evaluation.metrics import evidence_matches, recall_at_k, relevant_ids, relevant_keys
 from app.evaluation.schemas import GoldenExample
+from tests.knowledge_rows import general_base_row
 
 
 @pytest.fixture
@@ -148,7 +149,9 @@ async def corpus():
         pytest.skip(f"PostgreSQL with migrations not available: {type(exc).__name__}")
     tag = uuid4().hex[:10]
     org = Organization(id=uuid4(), name=f"re-{tag}", slug=f"re-{tag}", display_name="R")
-    doc = Document(id=uuid4(), organization_id=org.id, filename="Handbook.pdf", original_filename="Handbook.pdf",
+    base = general_base_row(org.id)
+    doc = Document(id=uuid4(), organization_id=org.id, knowledge_base_id=base.id, filename="Handbook.pdf",
+                   original_filename="Handbook.pdf",
                    file_path="/dev/null", file_size_bytes=1, file_hash=tag, doc_type="policy", status="completed")
     chunks = [
         Chunk(id=uuid4(), document_id=doc.id, organization_id=doc.organization_id, content=f"Passage {i}", chunk_index=i, page_numbers=[i + 1],
@@ -158,6 +161,8 @@ async def corpus():
     ]
     async with direct_session() as db:
         db.add(org)
+        await db.flush()
+        db.add(base)
         await db.flush()
         db.add(doc)
         await db.flush()

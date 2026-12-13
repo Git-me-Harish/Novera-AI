@@ -263,6 +263,38 @@ in again, and outstanding links stop working):
 cd /app && alembic downgrade 20261213_memberships
 ```
 
+### Knowledge bases
+
+Each document belongs to one **knowledge base** in its organization. Every
+organization has a **General** base. General is open to everyone, cannot be
+closed or deleted, and receives every upload that names no base. Other bases
+are readable by the groups they are granted to, or by everyone if marked open.
+
+- Owners and administrators reach every base. Members reach the open bases
+  plus the bases granted to their groups. Search, chat, the answer cache,
+  starter questions and follow-ups all use the same reach.
+- Moving a document, or changing a group or a grant, takes effect on the next
+  request. Cached answers are kept per reach and per set of reachable
+  documents, so a change never replays an answer from documents the reader
+  has lost.
+- Losing access also hides old answers. An earlier answer that drew on a base
+  the person can no longer reach shows a notice instead of its text. The
+  notice also replaces the answer in the conversation list. Search skips it,
+  and the model never sees it as history. The person's own questions stay.
+- A base that still holds documents cannot be deleted. Move or delete its
+  documents first. Changes are recorded in the audit log (`knowledge_base.*`,
+  `knowledge_group.*`, `document.moved`).
+
+Migration `20261215_knowledge_bases` creates a General base for every
+organization and puts every existing document in it. Nothing changes for
+anyone until an administrator creates another base. It also records, for
+each stored answer, the documents it drew on. To undo it (all bases, groups
+and grants are dropped):
+
+```bash
+cd /app && alembic downgrade 20261214_hashed_tokens
+```
+
 ### Tenancy inventory (read-only, before any tenancy migration)
 
 Before a migration that changes how data belongs to organizations, take an

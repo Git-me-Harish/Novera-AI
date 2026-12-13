@@ -50,6 +50,10 @@ ORGANIZATION_TABLES = (
     "eval_sets",
     "eval_cases",
     "response_cache_entries",
+    "knowledge_bases",
+    "knowledge_groups",
+    "knowledge_group_members",
+    "knowledge_base_grants",
 )
 # Tables without an organization column, filtered through their document.
 DOCUMENT_TABLES = ("chunk_edit_history",)

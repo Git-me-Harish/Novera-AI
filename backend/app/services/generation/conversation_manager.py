@@ -22,7 +22,7 @@ from typing import Any, Optional, Protocol
 from uuid import UUID, uuid4
 
 from loguru import logger
-from sqlalchemy import and_, delete, func, or_, select, text, tuple_, update
+from sqlalchemy import and_, case, delete, func, not_, or_, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.conversation import (
@@ -31,8 +31,12 @@ from app.models.conversation import (
     Conversation,
     ConversationMessage,
 )
+from app.services.knowledge import KnowledgeScope
+from app.services.knowledge.access import source_document_ids, withheld_clause
 
 PREVIEW_CHARS = 160
+# In the conversation list, in place of an answer the reader may no longer read.
+WITHHELD_PREVIEW = "Answer hidden: it used documents you no longer have access to."
 # Snippet highlight markers: control characters cannot appear in normalized
 # user text, so the client can split on them without HTML injection risk.
 HIGHLIGHT_START = "\u0002"
@@ -126,7 +130,7 @@ class ConversationStoreProtocol(Protocol):
                      metadata: Optional[dict] = None): ...
     async def append_message(self, db, conversation, role: str, content: str,
                              metadata: Optional[dict] = None): ...
-    async def recent_history(self, db, conversation, turns: int) -> list[dict[str, str]]: ...
+    async def recent_history(self, db, conversation, turns: int, *, scope) -> list[dict[str, str]]: ...
     async def save_context(self, db, conversation, context: dict) -> None: ...
 
 
@@ -210,6 +214,9 @@ class ConversationStore:
             content=content,
             created_at=now,
             message_metadata=_json_safe(metadata or {}),
+            # Re-checked against the reader's knowledge bases whenever it is read again.
+            source_document_ids=(source_document_ids((metadata or {}).get("sources"))
+                                 if role == "assistant" else []),
         )
         db.add(message)
         locked.message_count = sequence
@@ -307,16 +314,22 @@ class ConversationStore:
     # ── reads ────────────────────────────────────────────────────────────────
 
     async def recent_history(
-        self, db: AsyncSession, conversation: Conversation, turns: int
+        self, db: AsyncSession, conversation: Conversation, turns: int, *, scope: KnowledgeScope
     ) -> list[dict[str, str]]:
-        """Last ``turns`` user/assistant pairs, oldest first, for the LLM prompt."""
+        """Last ``turns`` user/assistant pairs, oldest first, for the LLM prompt.
+
+        An answer that drew on documents outside the asker's knowledge bases
+        is left out, so access that was removed does not live on in the
+        conversation.
+        """
         rows = (await db.execute(
-            select(ConversationMessage.role, ConversationMessage.content)
+            select(ConversationMessage.role, ConversationMessage.content,
+                   withheld_clause(scope, ConversationMessage.source_document_ids))
             .where(ConversationMessage.conversation_id == conversation.id)
             .order_by(ConversationMessage.sequence.desc())
             .limit(max(turns, 0) * 2)
         )).all()
-        return [{"role": role, "content": content} for role, content in reversed(rows)]
+        return [{"role": role, "content": content} for role, content, withheld in reversed(rows) if not withheld]
 
     async def messages(
         self,
@@ -350,8 +363,14 @@ class ConversationStore:
         archived: bool = False,
         pinned_only: bool = False,
         deleted: bool = False,
+        scope: KnowledgeScope,
     ) -> tuple[list[dict[str, Any]], Optional[str]]:
-        """Pinned first, then most recent. Keyset-paginated; ``q`` searches titles and messages."""
+        """Pinned first, then most recent. Keyset-paginated; ``q`` searches titles and messages.
+
+        Answers the reader may no longer read (``scope``) are neither matched
+        by search nor shown in previews or snippets.
+        """
+        visible = not_(withheld_clause(scope, ConversationMessage.source_document_ids))
         conditions = [
             Conversation.organization_id == _uuid(organization_id),
             Conversation.user_id == _uuid(user_id),
@@ -374,6 +393,7 @@ class ConversationStore:
                 message_match = select(ConversationMessage.id).where(
                     ConversationMessage.conversation_id == Conversation.id,
                     ConversationMessage.search_vector.op("@@")(tsquery),
+                    visible,
                 ).exists()
                 conditions.append(or_(title_match, message_match))
             else:
@@ -397,27 +417,30 @@ class ConversationStore:
         next_cursor = _encode_cursor(page[-1]) if len(rows) > limit and page else None
 
         ids = [conv.id for conv in page]
-        previews = await self._previews(db, ids)
-        snippets = await self._snippets(db, ids, tsquery) if tsquery is not None else {}
+        previews = await self._previews(db, ids, scope)
+        snippets = await self._snippets(db, ids, tsquery, visible) if tsquery is not None else {}
         return [
             summary(conv, preview=previews.get(conv.id), snippet=snippets.get(conv.id))
             for conv in page
         ], next_cursor
 
-    async def _previews(self, db: AsyncSession, ids: list[UUID]) -> dict[UUID, str]:
+    async def _previews(self, db: AsyncSession, ids: list[UUID], scope: KnowledgeScope) -> dict[UUID, str]:
         """Latest message per conversation in one query (DISTINCT ON)."""
         if not ids:
             return {}
+        preview = case(
+            (withheld_clause(scope, ConversationMessage.source_document_ids), WITHHELD_PREVIEW),
+            else_=func.left(ConversationMessage.content, PREVIEW_CHARS),
+        )
         rows = (await db.execute(
-            select(ConversationMessage.conversation_id,
-                   func.left(ConversationMessage.content, PREVIEW_CHARS))
+            select(ConversationMessage.conversation_id, preview)
             .where(ConversationMessage.conversation_id.in_(ids))
             .order_by(ConversationMessage.conversation_id, ConversationMessage.sequence.desc())
             .distinct(ConversationMessage.conversation_id)
         )).all()
         return {cid: " ".join((content or "").split()) for cid, content in rows}
 
-    async def _snippets(self, db: AsyncSession, ids: list[UUID], tsquery) -> dict[UUID, str]:
+    async def _snippets(self, db: AsyncSession, ids: list[UUID], tsquery, visible) -> dict[UUID, str]:
         """Best-matching message excerpt per conversation, with highlight markers."""
         if not ids:
             return {}
@@ -431,6 +454,7 @@ class ConversationStore:
             .where(
                 ConversationMessage.conversation_id.in_(ids),
                 ConversationMessage.search_vector.op("@@")(tsquery),
+                visible,
             )
             .order_by(ConversationMessage.conversation_id, rank.desc())
             .distinct(ConversationMessage.conversation_id)
@@ -504,7 +528,8 @@ class InMemoryConversationStore:
         conversation.messages.append({"role": role, "content": content, "metadata": metadata or {}})
         return conversation.messages[-1]
 
-    async def recent_history(self, db, conversation, turns):
+    async def recent_history(self, db, conversation, turns, *, scope=None):
+        # Evaluation conversations live for one question and read every base.
         return [{"role": m["role"], "content": m["content"]}
                 for m in conversation.messages[-max(turns, 0) * 2:]] if turns else []
 

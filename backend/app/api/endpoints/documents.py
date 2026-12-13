@@ -37,6 +37,7 @@ from app.core.principal import Principal
 from app.db.session import get_db
 from app.models.document import Chunk, Document
 from app.models.user import User
+from app.services.knowledge.access import base_in_organization, general_base
 from app.services.tenancy import audit
 from app.services.tenancy.audit import Action
 from app.services.tenancy.quotas import QuotaExceeded, ensure_document_capacity
@@ -58,6 +59,7 @@ class DocumentUploadResponse(BaseModel):
 
 class DocumentListItem(BaseModel):
     id: str
+    knowledge_base_id: str
     filename: str
     doc_type: str
     department: Optional[str]
@@ -101,6 +103,19 @@ class ProcessingStatusResponse(BaseModel):
     error: Optional[str]
 
 
+async def _upload_base(db: AsyncSession, organization_id: UUID, base_id: Optional[UUID]) -> UUID:
+    """The knowledge base an upload goes into: the one named, or General.
+
+    A base of another organization is indistinguishable from a missing one.
+    """
+    if base_id is None:
+        return (await general_base(db, organization_id)).id
+    base = await base_in_organization(db, organization_id, base_id)
+    if base is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Knowledge base not found")
+    return base.id
+
+
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
 @router.post("/documents/upload", response_model=DocumentUploadResponse)
@@ -109,6 +124,7 @@ async def upload_document(
     file: UploadFile = File(...),
     doc_type: str = Query(...),
     department: Optional[str] = Query(None),
+    knowledge_base_id: Optional[UUID] = Query(None, description="Defaults to the General base"),
     db: AsyncSession = Depends(get_db),
     current_user: Principal = Depends(get_current_admin_user),
 ):
@@ -118,6 +134,7 @@ async def upload_document(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="User must belong to an organization to upload documents",
         )
+    base_id = await _upload_base(db, current_user.organization_id, knowledge_base_id)
 
     is_valid, error_message = FileValidator.validate_file(file)
     if not is_valid:
@@ -181,6 +198,7 @@ async def upload_document(
             status="pending",
             uploaded_by=current_user.id,
             organization_id=current_user.organization_id,
+            knowledge_base_id=base_id,
             doc_metadata={
                 "mime_type": FileValidator.get_mime_type(file.filename),
                 "upload_source": "api",
@@ -190,7 +208,8 @@ async def upload_document(
         )
         db.add(document)
         audit.record(db, Action.DOCUMENT_UPLOADED, actor=current_user, target_type="document",
-                     target_id=document_id, details={"filename": file.filename, "bytes": file_size},
+                     target_id=document_id,
+                     details={"filename": file.filename, "bytes": file_size, "knowledge_base_id": str(base_id)},
                      request=http_request)
         await db.commit()
         await db.refresh(document)
@@ -229,6 +248,7 @@ async def upload_multiple_documents(
     files: List[UploadFile] = File(...),
     doc_type: str = Query(...),
     department: Optional[str] = Query(None),
+    knowledge_base_id: Optional[UUID] = Query(None, description="Defaults to the General base"),
     db: AsyncSession = Depends(get_db),
     current_user: Principal = Depends(get_current_admin_user),
 ):
@@ -246,6 +266,9 @@ async def upload_multiple_documents(
         raise HTTPException(status_code=400, detail="No files provided")
     if len(files) > 20:
         raise HTTPException(status_code=400, detail="Maximum 20 files per batch upload")
+    base_id = await _upload_base(db, actor.organization_id, knowledge_base_id)
+    # Settle the General base (created on first use) before per-file rollbacks.
+    await db.commit()
 
     results: List[MultiUploadResult] = []
     succeeded = failed = duplicates = 0
@@ -322,6 +345,7 @@ async def upload_multiple_documents(
                 status="pending",
                 uploaded_by=actor.id,
                 organization_id=actor.organization_id,
+                knowledge_base_id=base_id,
                 doc_metadata={
                     "mime_type": FileValidator.get_mime_type(file.filename),
                     "upload_source": "api_multi",
@@ -331,7 +355,9 @@ async def upload_multiple_documents(
             )
             db.add(document)
             audit.record(db, Action.DOCUMENT_UPLOADED, actor=actor, target_type="document",
-                         target_id=document_id, details={"filename": file.filename, "bytes": file_size},
+                         target_id=document_id,
+                         details={"filename": file.filename, "bytes": file_size,
+                                  "knowledge_base_id": str(base_id)},
                          request=http_request)
             await db.commit()
             await db.refresh(document)
@@ -392,6 +418,7 @@ async def list_documents(
     # FIX: renamed from `status` to `status_filter` to avoid shadowing the `status` import
     status_filter: Optional[str] = Query(None, alias="status"),
     department: Optional[str] = Query(None),
+    knowledge_base_id: Optional[UUID] = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: Principal = Depends(get_current_admin_user),
 ):
@@ -408,6 +435,8 @@ async def list_documents(
         query = query.where(Document.status == status_filter)
     if department:
         query = query.where(Document.department == department)
+    if knowledge_base_id:
+        query = query.where(Document.knowledge_base_id == knowledge_base_id)
 
     total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar()
 
@@ -424,6 +453,7 @@ async def list_documents(
         documents=[
             DocumentListItem(
                 id=str(doc.id),
+                knowledge_base_id=str(doc.knowledge_base_id),
                 filename=doc.filename,
                 doc_type=doc.doc_type,
                 department=doc.department,

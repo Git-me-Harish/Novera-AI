@@ -36,7 +36,7 @@ from app.api.dependencies.authorization import enforce_route_policy
 from app.api.endpoints import (
     health, documents, auth, chat, search,
     admin, document_editor, customization, platform, ai_settings,
-    conversations, tenant_admin, evaluation, support_access,
+    conversations, tenant_admin, evaluation, support_access, knowledge_bases,
 )
 from app.middleware.rate_limit import RateLimitMiddleware
 from app.middleware.request_id import RequestIDMiddleware
@@ -209,6 +209,7 @@ for _router, _tag in [
     (tenant_admin.router,    "Organization Admin"),
     (support_access.router,  "Support Access"),
     (evaluation.router,      "Evaluation"),
+    (knowledge_bases.router, "Knowledge Bases"),
 ]:
     app.include_router(_router, prefix=_pfx, tags=[_tag])
 

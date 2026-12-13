@@ -67,6 +67,8 @@ class Document(Base):
 
     # Classification
     doc_type = Column(String(50), nullable=False, index=True)
+    # The knowledge base that decides who may read it (app.models.knowledge).
+    knowledge_base_id = Column(UUID(as_uuid=True), nullable=False, index=True)
     department = Column(String(100), index=True)
 
     # Document details
@@ -109,6 +111,12 @@ class Document(Base):
         UniqueConstraint("file_hash", "organization_id", name="uq_doc_hash_org"),
         # Lets chunks reference (document, organization) together.
         UniqueConstraint("id", "organization_id", name="uq_documents_id_organization"),
+        # A document's base is always one of its own organization's.
+        ForeignKeyConstraint(
+            ["knowledge_base_id", "organization_id"],
+            ["knowledge_bases.id", "knowledge_bases.organization_id"],
+            name="fk_documents_knowledge_base_same_organization",
+        ),
         Index("idx_doc_type_dept", "doc_type", "department"),
         Index("idx_status_upload", "status", "upload_date"),
         Index("idx_metadata_gin", "metadata", postgresql_using="gin"),
