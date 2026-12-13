@@ -201,18 +201,21 @@ def _name_variants(names: Iterable[str]) -> list[str]:
     return [v for v in dict.fromkeys(variants) if len(v) >= 6]
 
 
-async def follow_ups_for_conversation(db: Any, conversation: Any) -> list[str]:
+async def follow_ups_for_conversation(db: Any, conversation: Any, scope: Any) -> list[str]:
     """Follow-ups for the latest answer in an owned conversation.
 
     Stored on the answer the first time, so later calls (and a reopened
     conversation) return the same questions without another model call.
     Only the latest answer gets them: older ones have been followed already.
+    ``scope`` is the reader's knowledge bases: an answer they may no longer
+    read gets none, and only passages they can reach are used.
     """
     from sqlalchemy import select
 
     from app.models.conversation import ConversationMessage
     from app.models.document import Chunk, Document
     from app.services.ai.registry import chat_chain_for
+    from app.services.knowledge.access import withheld_ids
 
     rows = (await db.execute(
         select(ConversationMessage)
@@ -223,6 +226,8 @@ async def follow_ups_for_conversation(db: Any, conversation: Any) -> list[str]:
     if not rows or rows[0].role != "assistant":
         return []
     answer = rows[0]
+    if await withheld_ids(db, scope, [answer]):
+        return []
     metadata = dict(answer.message_metadata or {})
     if isinstance(metadata.get("follow_ups"), list):
         return metadata["follow_ups"]
@@ -248,10 +253,13 @@ async def follow_ups_for_conversation(db: Any, conversation: Any) -> list[str]:
     ids = ids[:MAX_PASSAGES]
     if not ids:
         return []
+    reachable = [Chunk.id.in_(ids), Document.organization_id == conversation.organization_id]
+    if not scope.is_everything:
+        reachable.append(Document.knowledge_base_id.in_(list(scope.base_ids)))
     found = (await db.execute(
         select(Chunk.id, Chunk.content, Document.filename)
         .join(Document, Chunk.document_id == Document.id)
-        .where(Chunk.id.in_(ids), Document.organization_id == conversation.organization_id)
+        .where(*reachable)
     )).all()
     by_id = {row[0]: row for row in found}
     passages = [by_id[i][1] for i in ids if i in by_id]

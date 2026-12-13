@@ -20,6 +20,7 @@ from tests.direct_db import direct_session
 from app.models.conversation import Conversation
 from app.models.organization import Organization
 from app.models.user import User
+from app.services.knowledge import KnowledgeScope
 from app.services.generation.conversation_manager import (
     HIGHLIGHT_END,
     HIGHLIGHT_START,
@@ -94,7 +95,7 @@ async def test_messages_are_durable_ordered_and_counted(tenants):
         messages, has_more = await store.messages(db, fresh)
         assert [m.sequence for m in messages] == [1, 2, 3, 4] and not has_more
         # Prompt history: last N turns, oldest first.
-        assert await store.recent_history(db, fresh, 1) == [
+        assert await store.recent_history(db, fresh, 1, scope=KnowledgeScope.everything(t.org)) == [
             {"role": "user", "content": "q2"}, {"role": "assistant", "content": "a2"}]
         page, has_more = await store.messages(db, fresh, limit=2, before_sequence=4)
         assert [m.sequence for m in page] == [2, 3] and has_more
@@ -123,7 +124,7 @@ async def test_conversations_are_invisible_across_users_and_tenants(tenants):
         assert await store.get_owned(db, conv.id, organization_id=t.org, user_id=t.bob) is None
         assert await store.get_owned(db, conv.id, organization_id=t.other_org, user_id=t.alice) is None
         for org, user in ((t.org, t.bob), (t.other_org, t.carol)):
-            items, _ = await store.list(db, organization_id=org, user_id=user, q="salary")
+            items, _ = await store.list(db, scope=KnowledgeScope.everything(org), organization_id=org, user_id=user, q="salary")
             assert items == []
         # Bulk delete ignores ids the caller does not own.
         assert await store.soft_delete(db, organization_id=t.org, user_id=t.bob,
@@ -140,7 +141,7 @@ async def test_list_pins_first_and_paginates_every_item_exactly_once(tenants):
 
         seen, cursor = [], None
         while True:
-            items, cursor = await store.list(db, organization_id=t.org, user_id=t.alice,
+            items, cursor = await store.list(db, scope=KnowledgeScope.everything(t.org), organization_id=t.org, user_id=t.alice,
                                              limit=3, cursor=cursor)
             seen.extend(items)
             if not cursor:
@@ -161,14 +162,14 @@ async def test_search_matches_titles_and_message_text_with_snippets(tenants):
     ])
     await _conversation(t, question="Unrelated", messages=[("user", "office hours")])
     async with direct_session() as db:
-        items, _ = await store.list(db, organization_id=t.org, user_id=t.alice, q="reimburs")
+        items, _ = await store.list(db, scope=KnowledgeScope.everything(t.org), organization_id=t.org, user_id=t.alice, q="reimburs")
         assert [i["title"] for i in items] == ["Travel reimbursement"]
-        items, _ = await store.list(db, organization_id=t.org, user_id=t.alice, q="matern lea")
+        items, _ = await store.list(db, scope=KnowledgeScope.everything(t.org), organization_id=t.org, user_id=t.alice, q="matern lea")
         assert [i["id"] for i in items] == [str(by_body.id)]
         snippet = items[0]["snippet"]
         assert HIGHLIGHT_START in snippet and HIGHLIGHT_END in snippet
         # LIKE wildcards in the query are literal, not patterns.
-        items, _ = await store.list(db, organization_id=t.org, user_id=t.alice, q="%")
+        items, _ = await store.list(db, scope=KnowledgeScope.everything(t.org), organization_id=t.org, user_id=t.alice, q="%")
         assert items == []
 
 
@@ -196,8 +197,8 @@ async def test_archive_unpins_and_moves_out_of_the_main_list(tenants):
         await store.set_pinned(db, c, True)
         await store.set_archived(db, c, True)
         assert not c.is_pinned
-        main, _ = await store.list(db, organization_id=t.org, user_id=t.alice)
-        archived, _ = await store.list(db, organization_id=t.org, user_id=t.alice, archived=True)
+        main, _ = await store.list(db, scope=KnowledgeScope.everything(t.org), organization_id=t.org, user_id=t.alice)
+        archived, _ = await store.list(db, scope=KnowledgeScope.everything(t.org), organization_id=t.org, user_id=t.alice, archived=True)
     assert str(conv.id) not in {i["id"] for i in main}
     assert [i["id"] for i in archived] == [str(conv.id)]
 
@@ -212,7 +213,7 @@ async def test_soft_delete_restore_and_retention_purge(tenants):
         assert await store.soft_delete(db, organization_id=t.org, user_id=t.alice,
                                        conversation_ids=[keep.id, expired.id]) == 2
         assert await store.get_owned(db, keep.id, organization_id=t.org, user_id=t.alice) is None
-        trash, _ = await store.list(db, organization_id=t.org, user_id=t.alice, deleted=True)
+        trash, _ = await store.list(db, scope=KnowledgeScope.everything(t.org), organization_id=t.org, user_id=t.alice, deleted=True)
         assert {i["id"] for i in trash} == {str(keep.id), str(expired.id)}
 
         restored = await store.get_owned(db, keep.id, organization_id=t.org, user_id=t.alice,
@@ -341,10 +342,10 @@ async def test_chat_turns_persist_without_duplicating_the_question(tenants, stub
     t, chat = tenants, stubbed_pipeline.module.chat_service
     async with direct_session() as db:
         first = await chat.chat(query="How much annual leave do I get?", conversation_id=None,
-                                user_id=str(t.alice), organization_id=t.org, db=db,
+                                user_id=str(t.alice), organization_id=t.org, db=db, scope=KnowledgeScope.everything(t.org),
                                 use_semantic_cache=False)
         second = await chat.chat(query="And for part-time staff?", conversation_id=first["conversation_id"],
-                                 user_id=str(t.alice), organization_id=t.org, db=db,
+                                 user_id=str(t.alice), organization_id=t.org, db=db, scope=KnowledgeScope.everything(t.org),
                                  use_semantic_cache=False)
     assert first["conversation_id"] == second["conversation_id"]
     # First turn has no history; the second sees only the PREVIOUS turn.
@@ -368,7 +369,8 @@ async def test_streamed_answers_persist_the_same_metadata(tenants, stubbed_pipel
     t, chat = tenants, stubbed_pipeline.module.chat_service
     async with direct_session() as db:
         stream = await chat.chat(query="How much annual leave do I get?", conversation_id=None,
-                                 user_id=str(t.alice), organization_id=t.org, db=db, stream=True)
+                                 user_id=str(t.alice), organization_id=t.org, db=db, stream=True,
+                                 scope=KnowledgeScope.everything(t.org))
         events = [event async for event in stream]
     conversation_id = events[0]["conversation_id"]
     assert [e["type"] for e in events] == ["metadata", "content", "done"]
@@ -385,7 +387,7 @@ async def test_evaluation_store_writes_nothing(tenants, stubbed_pipeline):
     t, chat = tenants, stubbed_pipeline.module.chat_service
     async with direct_session() as db:
         result = await chat.chat(query="How much annual leave do I get?", conversation_id=None,
-                                 user_id=str(t.alice), organization_id=t.org, db=db,
+                                 user_id=str(t.alice), organization_id=t.org, db=db, scope=KnowledgeScope.everything(t.org),
                                  use_semantic_cache=False, store=InMemoryConversationStore())
         assert result["answer"]
         stats = await store.owner_stats(db, organization_id=t.org, user_id=t.alice)

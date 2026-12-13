@@ -20,7 +20,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR, UUID
 from sqlalchemy.orm import relationship
 
 from app.db.session import Base
@@ -118,6 +118,10 @@ class ConversationMessage(Base):
                         server_default=func.now())
     message_metadata = Column("metadata", JSONB, nullable=False, default=dict,
                               server_default=_EMPTY_JSON)
+    # The documents an answer drew on. Opening the conversation later
+    # re-checks them against the reader's knowledge bases.
+    source_document_ids = Column(ARRAY(UUID(as_uuid=True)), nullable=False, default=list,
+                                 server_default=text("'{}'::uuid[]"))
     # 'simple' config: no language-specific stemming, so search works for any language.
     search_vector = Column(
         TSVECTOR, Computed("to_tsvector('simple', coalesce(content, ''))", persisted=True)

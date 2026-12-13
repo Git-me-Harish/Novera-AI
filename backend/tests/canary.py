@@ -4,12 +4,13 @@
     Birch   active; the target whose data must stay out of reach
     Cobalt  suspended; nobody in it may use anything
 
-Every organization gets an owner, a member, a completed document with one
-chunk, a conversation with messages, an answer key with a case and an open
-invitation. Each one's text carries a marker word found nowhere else
-(``canarybirch<tag>``), its people's emails share a domain found nowhere
-else, and its chunk's embedding points in its own direction (a different
-one-hot axis), so a leak shows up as a marker, a domain or a nearest
+Every organization gets an owner, a member, its General knowledge base, a
+restricted base granted to a group the member is in, a completed document
+in General with one chunk, a conversation with messages, an answer key
+with a case and an open invitation. Each one's text carries a marker word
+found nowhere else (``canarybirch<tag>``), its people's emails share a
+domain found nowhere else, and its chunk's embedding points in its own
+direction (a different one-hot axis), so a leak shows up as a marker, a domain or a nearest
 neighbour from the wrong organization.
 
 The platform account is Novera staff: it belongs to no organization and
@@ -33,6 +34,7 @@ from app.db.row_security import system_session
 from app.models.conversation import Conversation, ConversationMessage
 from app.models.document import Chunk, Document
 from app.models.evaluation import EvalCase, EvalSet
+from app.models.knowledge import DEFAULT_BASE_NAME, Group, GroupMember, KnowledgeBase, KnowledgeBaseGrant
 from app.models.organization import Organization
 from app.models.platform import PlatformRoleAssignment
 from app.models.support import SupportGrant
@@ -70,6 +72,9 @@ class Tenant:
     org: Organization
     owner: User
     member: User
+    base: KnowledgeBase
+    restricted_base: KnowledgeBase
+    group: Group
     document: Document
     chunk: Chunk
     conversation: Conversation
@@ -126,7 +131,13 @@ def _tenant(name: str, tag: str, axis: int, files: Path, *, active: bool = True)
     body = f"The {marker} lending policy caps a first loan at 25,000 rupees."
     path = files / f"{marker}.txt"
     path.write_text(body, encoding="utf-8")
-    document = Document(id=uuid4(), organization_id=org.id, filename=f"{marker}.txt",
+    base = KnowledgeBase(id=uuid4(), organization_id=org.id, name=DEFAULT_BASE_NAME,
+                         is_default=True, open_to_organization=True)
+    # A base only its group may read, and that group with the member in it.
+    restricted_base = KnowledgeBase(id=uuid4(), organization_id=org.id, name=f"Restricted {marker}",
+                                    is_default=False, open_to_organization=False)
+    group = Group(id=uuid4(), organization_id=org.id, name=f"Group {marker}")
+    document = Document(id=uuid4(), organization_id=org.id, knowledge_base_id=base.id, filename=f"{marker}.txt",
                         original_filename=f"{marker}.txt", file_path=str(path),
                         file_size_bytes=len(body), file_hash=uuid4().hex, doc_type="policy",
                         department="lending", status="completed", total_chunks=1, total_pages=1,
@@ -157,19 +168,23 @@ def _tenant(name: str, tag: str, axis: int, files: Path, *, active: bool = True)
     grant = SupportGrant(id=uuid4(), organization_id=org.id, requested_by_email=f"support-{tag}@novera.test",
                          reason="Help with a failing upload", requested_level="view",
                          requested_hours=4, status="pending")
-    tenant = Tenant(name=name, org=org, owner=owner, member=member, document=document, chunk=chunk,
+    tenant = Tenant(name=name, org=org, owner=owner, member=member, base=base,
+                    restricted_base=restricted_base, group=group, document=document, chunk=chunk,
                     conversation=conversation, eval_set=eval_set, case=case, invitation=invitation,
                     marker=marker, email_domain=domain, axis=axis)
     tenant.ids = {
-        "organization_id": org.id, "document_id": document.id, "chunk_id": chunk.id,
+        "organization_id": org.id, "knowledge_base_id": restricted_base.id,
+        "group_id": group.id, "document_id": document.id, "chunk_id": chunk.id,
         "conversation_id": conversation.id, "set_id": eval_set.id, "case_id": case.id,
         "invitation_id": invitation.id, "user_id": member.id, "grant_id": grant.id,
     }
     # Insert order follows the foreign keys.
-    rows = [[org], [owner, member],
+    rows = [[org], [owner, member, base, restricted_base, group],
             [membership(owner, org.id, "org_admin"), membership(member, org.id, "user"),
              document, eval_set, conversation, invitation, grant],
-            [chunk, case, *messages]]
+            [chunk, case, *messages,
+             GroupMember(group_id=group.id, user_id=member.id, organization_id=org.id),
+             KnowledgeBaseGrant(knowledge_base_id=restricted_base.id, group_id=group.id, organization_id=org.id)]]
     return tenant, rows
 
 
@@ -229,6 +244,10 @@ _OWNED = {
     "organization_memberships": "organization_id = :org",
     "users": "id IN (SELECT user_id FROM organization_memberships WHERE organization_id = :org)",
     "documents": "organization_id = :org",
+    "knowledge_bases": "organization_id = :org",
+    "knowledge_groups": "organization_id = :org",
+    "knowledge_group_members": "organization_id = :org",
+    "knowledge_base_grants": "organization_id = :org",
     "chunks": "organization_id = :org",
     "chunk_edit_history": "document_id IN (SELECT id FROM documents WHERE organization_id = :org)",
     "conversations": "organization_id = :org",

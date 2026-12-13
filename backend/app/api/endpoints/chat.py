@@ -25,6 +25,8 @@ from app.models.user import User
 from app.services.ai.pricing import estimate_cost
 from app.services.generation.chat_service import ConversationAccessError, chat_service
 from app.services.generation.visibility import member_response, member_stream_event, sees_sources
+from app.services.knowledge import KnowledgeScope
+from app.services.knowledge.access import scope_for
 from app.api.endpoints.conversations import load_conversation_dict
 
 router = APIRouter()
@@ -198,10 +200,13 @@ async def chat(
             detail="User is not assigned to an organization",
         )
 
+    # Which knowledge bases this person may draw on, settled before any work.
+    scope = await scope_for(db, current_user)
+
     if request.stream:
         return StreamingResponse(
             _stream_chat(request, db, user_id, current_user.organization_id,
-                         members_view=not sees_sources(current_user)),
+                         scope=scope, members_view=not sees_sources(current_user)),
             media_type="text/event-stream",
         )
 
@@ -215,6 +220,7 @@ async def chat(
             doc_type=request.doc_type,
             department=request.department,
             stream=False,
+            scope=scope,
         )
 
         if result.get("error"):
@@ -260,7 +266,7 @@ async def chat(
 
 
 async def _stream_chat(request: ChatRequest, db: AsyncSession, user_id: str, organization_id,
-                       *, members_view: bool = False):
+                       *, scope: KnowledgeScope, members_view: bool = False):
     try:
         result_stream = await chat_service.chat(
             query=request.query,
@@ -271,6 +277,7 @@ async def _stream_chat(request: ChatRequest, db: AsyncSession, user_id: str, org
             doc_type=request.doc_type,
             department=request.department,
             stream=True,
+            scope=scope,
         )
         async for chunk in result_stream:
             if members_view:
@@ -297,21 +304,25 @@ async def chat_starters(
     db: AsyncSession = Depends(get_db),
     current_user: Principal = Depends(get_principal),
 ):
-    """Two starter questions written from this organization's documents."""
+    """Two starter questions written from the documents this person can reach."""
     from app.services.generation.starter_questions import starter_questions
 
     if not current_user.organization_id:
         return StarterQuestions()
+    scope = await scope_for(db, current_user)
+    reachable = [
+        Document.organization_id == scope.organization_id,
+        Document.status == "completed",
+    ]
+    if not scope.is_everything:
+        reachable.append(Document.knowledge_base_id.in_(list(scope.base_ids)))
     has_documents = bool((await db.execute(
-        select(Document.id).where(
-            Document.organization_id == current_user.organization_id,
-            Document.status == "completed",
-        ).limit(1)
+        select(Document.id).where(*reachable).limit(1)
     )).scalar_one_or_none())
     if not has_documents:
         return StarterQuestions()
     try:
-        questions = await starter_questions(db, current_user.organization_id)
+        questions = await starter_questions(db, scope)
     except Exception as exc:  # suggestions are optional; never break the chat screen
         logger.warning(f"Starter questions unavailable: {type(exc).__name__}")
         questions = []
@@ -333,8 +344,9 @@ async def conversation_follow_ups(
     from app.services.generation.follow_ups import follow_ups_for_conversation
 
     conversation = await _owned(db, conversation_id, current_user)
+    scope = await scope_for(db, current_user)
     try:
-        return FollowUps(questions=await follow_ups_for_conversation(db, conversation))
+        return FollowUps(questions=await follow_ups_for_conversation(db, conversation, scope))
     except Exception as exc:  # optional: never surface as an error
         logger.warning(f"Follow-up questions unavailable: {type(exc).__name__}")
         await db.rollback()

@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from loguru import logger
 
 from app.core.config import settings
+from app.services.knowledge.scope import KnowledgeScope
 from app.services.retrieval.query_processor import query_processor
 from app.services.retrieval.hybrid_search import hybrid_search_service
 from app.services.retrieval.reranker import reranking_service
@@ -134,7 +135,7 @@ class RetrievalPipeline:
         self,
         query: str,
         db: AsyncSession,
-        organization_id,
+        scope: KnowledgeScope,
         top_k: Optional[int] = None,
         doc_type: Optional[str] = None,
         department: Optional[str] = None,
@@ -149,6 +150,7 @@ class RetrievalPipeline:
         Args:
             query: User's search query
             db: Database session
+            scope: The organization and the knowledge bases the asker may draw on
             top_k: Number of final chunks to return
             doc_type: Filter by document type
             department: Filter by department
@@ -210,7 +212,7 @@ class RetrievalPipeline:
             search_results = await hybrid_search_service.search_with_context_expansion(
                 query=query,
                 db=db,
-                organization_id=organization_id,
+                scope=scope,
                 top_k=initial_top_k,
                 expand_neighbors=True,
                 use_semantic=use_semantic,
@@ -225,7 +227,7 @@ class RetrievalPipeline:
             search_results = await hybrid_search_service.search(
                 query=query,
                 db=db,
-                organization_id=organization_id,
+                scope=scope,
                 top_k=initial_top_k,
                 use_semantic=use_semantic,
                 use_keyword=use_keyword,
@@ -250,7 +252,7 @@ class RetrievalPipeline:
                 global_results = await hybrid_search_service.search(
                     query=query,
                     db=db,
-                    organization_id=organization_id,
+                    scope=scope,
                     top_k=settings.global_search_top_k,
                     use_semantic=use_semantic,
                     use_keyword=use_keyword,
@@ -348,7 +350,7 @@ class RetrievalPipeline:
 
         trace = get_current_trace()
         if trace:
-            trace.set_principal(tenant_id=organization_id)
+            trace.set_principal(tenant_id=scope.organization_id)
             trace.set_query(query)
             trace.event(
                 "retrieval_completed",
@@ -618,7 +620,7 @@ class RetrievalPipeline:
         query: str,
         document_id: str,
         db: AsyncSession,
-        organization_id,
+        scope: KnowledgeScope,
         top_k: Optional[int] = None
     ) -> Dict[str, Any]:
         """
@@ -642,7 +644,7 @@ class RetrievalPipeline:
             query_embedding=query_embedding,
             document_id=UUID(document_id),
             db=db,
-            organization_id=organization_id,
+            scope=scope,
             top_k=top_k or settings.retrieval_top_k
         )
         

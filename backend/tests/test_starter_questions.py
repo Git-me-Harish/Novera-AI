@@ -35,8 +35,16 @@ def test_heading_fallback_skips_front_matter_and_keeps_acronyms():
 
 
 def test_cache_key_changes_with_the_corpus():
+    from uuid import uuid4
+
+    from app.services.knowledge import KnowledgeScope
+
+    org, other = uuid4(), uuid4()
+    everything = KnowledgeScope.everything(org)
     base = [("doc-a", "2026-12-01"), ("doc-b", "2026-12-02")]
-    assert _corpus_key("org", base) == _corpus_key("org", list(reversed(base)))
-    assert _corpus_key("org", base) != _corpus_key("org", base + [("doc-c", "2026-12-03")])
-    assert _corpus_key("org", base) != _corpus_key("org", [("doc-a", "2026-12-05"), ("doc-b", "2026-12-02")])
-    assert _corpus_key("org", base) != _corpus_key("other-org", base)
+    assert _corpus_key(everything, base) == _corpus_key(everything, list(reversed(base)))
+    assert _corpus_key(everything, base) != _corpus_key(everything, base + [("doc-c", "2026-12-03")])
+    assert _corpus_key(everything, base) != _corpus_key(everything, [("doc-a", "2026-12-05"), ("doc-b", "2026-12-02")])
+    assert _corpus_key(everything, base) != _corpus_key(KnowledgeScope.everything(other), base)
+    # Readers with different knowledge bases never share suggestions.
+    assert _corpus_key(everything, base) != _corpus_key(KnowledgeScope.only(org, {uuid4()}), base)

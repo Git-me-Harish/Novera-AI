@@ -34,6 +34,7 @@ from app.api import route_policy as rp
 from app.db.row_security import system_session
 from app.db.session import AsyncSessionLocal, engine
 from app.services.auth.auth_service import auth_service
+from app.services.knowledge import KnowledgeScope
 from tests import canary
 from tests.canary import bearer, leaked, snapshot
 
@@ -61,6 +62,8 @@ NOT_SWEPT = {
     f"POST {rp.V1}/admin/users": "creates in the caller's own organization only",
     f"POST {rp.V1}/organization/invitations": "creates in the caller's own organization only; sends email",
     f"POST {rp.V1}/evaluation/sets": "creates in the caller's own organization only",
+    f"POST {rp.V1}/knowledge-bases": "creates in the caller's own organization only",
+    f"POST {rp.V1}/knowledge-groups": "creates in the caller's own organization only",
     f"PUT {rp.V1}/admin/customization": "changes the caller's own organization only",
     f"POST {rp.V1}/admin/customization/logo": "changes the caller's own organization only",
     f"DELETE {rp.V1}/admin/customization/logo": "changes the caller's own organization only",
@@ -89,6 +92,11 @@ REQUESTS = {
     f"PATCH {rp.V1}/evaluation/cases/{{case_id}}": {"json": {"question": "Taken over?"}},
     f"POST {rp.V1}/organization/support-access/{{grant_id}}/approve": {"json": {"level": "edit", "hours": 4}},
     f"POST {rp.V1}/auth/switch-organization": {"json": {"organization_id": "{organization_id}"}},
+    f"PATCH {rp.V1}/knowledge-bases/{{knowledge_base_id}}": {"json": {"name": "taken over", "open_to_organization": True}},
+    f"PUT {rp.V1}/knowledge-bases/{{knowledge_base_id}}/groups": {"json": {"group_ids": []}},
+    f"PATCH {rp.V1}/knowledge-groups/{{group_id}}": {"json": {"name": "taken over"}},
+    f"PUT {rp.V1}/knowledge-groups/{{group_id}}/members": {"json": {"user_ids": []}},
+    f"PUT {rp.V1}/documents/{{document_id}}/knowledge-base": {"json": {"knowledge_base_id": "{knowledge_base_id}"}},
     f"POST {rp.V1}/auth/invitations/accept-signed-in": {"json": {"token": "not-an-invitation-" + "x" * 32}},
 }
 
@@ -369,8 +377,8 @@ async def test_keyword_search_stays_inside_the_organization(world):
     from app.services.retrieval.keyword_search import keyword_search_service
 
     async with system_session(APPLICATION_FILTER_ONLY) as db:
-        own = await keyword_search_service.search_keywords(world.acme.marker, db, world.acme.org.id)
-        foreign = await keyword_search_service.search_keywords(world.birch.marker, db, world.acme.org.id)
+        own = await keyword_search_service.search_keywords(world.acme.marker, db, KnowledgeScope.everything(world.acme.org.id))
+        foreign = await keyword_search_service.search_keywords(world.birch.marker, db, KnowledgeScope.everything(world.acme.org.id))
     assert [str(c["chunk_id"] if "chunk_id" in c else c["id"]) for c in own] == [str(world.acme.chunk.id)]
     assert foreign == []
 
@@ -380,9 +388,9 @@ async def test_vector_search_stays_inside_the_organization(world):
 
     async with system_session(APPLICATION_FILTER_ONLY) as db:
         own = await vector_search_service.search_similar_chunks(
-            canary.embedding_for(world.acme.axis), db, world.acme.org.id, top_k=50)
+            canary.embedding_for(world.acme.axis), db, KnowledgeScope.everything(world.acme.org.id), top_k=50)
         foreign = await vector_search_service.search_similar_chunks(
-            canary.embedding_for(world.birch.axis), db, world.acme.org.id, top_k=50)
+            canary.embedding_for(world.birch.axis), db, KnowledgeScope.everything(world.acme.org.id), top_k=50)
     assert world.acme.marker in json.dumps(own, default=str)
     for other in (world.birch, world.cobalt):
         assert other.marker not in json.dumps(own + foreign, default=str)
@@ -392,8 +400,8 @@ async def test_neighbour_lookup_refuses_foreign_chunks(world):
     from app.services.retrieval.vector_search import vector_search_service
 
     async with system_session(APPLICATION_FILTER_ONLY) as db:
-        batch = await vector_search_service.get_neighbors_batch([str(world.birch.chunk.id)], db, world.acme.org.id)
-        single = await vector_search_service.get_chunk_neighbors(world.birch.chunk.id, db, world.acme.org.id)
+        batch = await vector_search_service.get_neighbors_batch([str(world.birch.chunk.id)], db, KnowledgeScope.everything(world.acme.org.id))
+        single = await vector_search_service.get_chunk_neighbors(world.birch.chunk.id, db, KnowledgeScope.everything(world.acme.org.id))
     assert batch == {} and single == []
 
 
@@ -401,7 +409,7 @@ async def test_a_suspended_organizations_documents_are_still_its_own(world):
     from app.services.retrieval.keyword_search import keyword_search_service
 
     async with system_session(APPLICATION_FILTER_ONLY) as db:
-        found = await keyword_search_service.search_keywords(world.cobalt.marker, db, world.acme.org.id)
+        found = await keyword_search_service.search_keywords(world.cobalt.marker, db, KnowledgeScope.everything(world.acme.org.id))
     assert found == []
 
 

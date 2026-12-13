@@ -21,6 +21,7 @@ from app.models.organization import Organization
 from app.models.platform import PlatformRoleAssignment
 from app.models.tenancy import AuditEvent, OrganizationInvitation, OrganizationMembership
 from app.models.user import RefreshToken, User
+from tests.knowledge_rows import general_base_id
 
 API = "/api/v1"
 PASSWORD = "Tenant-Test-Passw0rd!"
@@ -176,7 +177,7 @@ async def test_the_platform_account_cannot_act_inside_an_organization(world, htt
 
 async def test_deleting_a_user_keeps_the_documents_they_uploaded(world, http):
     async with direct_session() as db:
-        doc = Document(id=uuid4(), filename="kept.pdf", original_filename="kept.pdf", file_path="/nonexistent",
+        doc = Document(id=uuid4(), knowledge_base_id=await general_base_id(db, world.org.id), filename="kept.pdf", original_filename="kept.pdf", file_path="/nonexistent",
                        file_size_bytes=10, file_hash=uuid4().hex, doc_type="policy", status="completed",
                        uploaded_by=world.member.id, organization_id=world.org.id)
         db.add(doc)
@@ -388,7 +389,7 @@ async def test_permanent_delete_requires_suspension_and_removes_files(world, htt
     stored = tmp_path / "upload.pdf"
     stored.write_bytes(b"%PDF-1.4 customer data")
     async with direct_session() as db:
-        db.add(Document(id=uuid4(), filename="c.pdf", original_filename="c.pdf", file_path=str(stored),
+        db.add(Document(id=uuid4(), knowledge_base_id=await general_base_id(db, victim.id), filename="c.pdf", original_filename="c.pdf", file_path=str(stored),
                         file_size_bytes=22, file_hash=uuid4().hex, doc_type="policy", status="completed",
                         uploaded_by=owner.id, organization_id=victim.id))
         await db.commit()
@@ -432,7 +433,7 @@ async def test_document_quota_and_concurrent_uploads(world, http, no_queue):
 async def test_storage_quota(world, http, no_queue):
     await _set_org(world.org.id, max_storage_gb=1)
     async with direct_session() as db:
-        db.add(Document(id=uuid4(), filename="big.pdf", original_filename="big.pdf", file_path="/nonexistent",
+        db.add(Document(id=uuid4(), knowledge_base_id=await general_base_id(db, world.org.id), filename="big.pdf", original_filename="big.pdf", file_path="/nonexistent",
                         file_size_bytes=1024 ** 3 - 100, file_hash=uuid4().hex, doc_type="policy",
                         status="completed", organization_id=world.org.id))
         await db.commit()

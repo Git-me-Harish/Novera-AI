@@ -8,6 +8,8 @@
   a large table still gets its k nearest chunks. ``ef_search`` sets the
   recall/latency trade-off.
 * Only vectors from the configured embedding model are compared.
+* Every search takes a ``KnowledgeScope``: the organization and the
+  knowledge bases the asker may draw on, applied in SQL before ranking.
 * Errors roll back a SAVEPOINT, never the caller's whole transaction.
 """
 from __future__ import annotations
@@ -21,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.services.embedding.embedding_service import embedding_service
+from app.services.knowledge.scope import KnowledgeScope
 
 
 def _as_dict(value: Any) -> dict:
@@ -44,6 +47,7 @@ def _row_to_chunk(row, **extra) -> Dict[str, Any]:
         "chunk_id": str(row["chunk_id"]),
         "id": str(row["chunk_id"]),
         "document_id": str(row["document_id"]),
+        "knowledge_base_id": str(row["knowledge_base_id"]),
         "document_name": row["filename"],
         "content": row["content"],
         "chunk_type": row["chunk_type"],
@@ -66,12 +70,12 @@ def _row_to_chunk(row, **extra) -> Dict[str, Any]:
 _SELECT = """
     SELECT c.id AS chunk_id, c.document_id, c.content, c.chunk_type, c.chunk_index,
            c.page_numbers, c.section_title, c.token_count, c.metadata AS chunk_metadata,
-           d.filename, d.doc_type, d.department
+           d.filename, d.doc_type, d.department, d.knowledge_base_id
 """
 
 
 def _filters(
-    organization_id: UUID,
+    scope: KnowledgeScope,
     doc_type: Optional[str],
     department: Optional[str],
     document_ids: Optional[List[UUID]],
@@ -81,7 +85,12 @@ def _filters(
     # guarantees they match, and row-level security enforces the same rule.
     clauses = ["d.status = 'completed'", "c.organization_id = :organization_id",
                "d.organization_id = :organization_id"]
-    params: dict[str, Any] = {"organization_id": organization_id}
+    params: dict[str, Any] = {"organization_id": scope.organization_id}
+    # The asker's knowledge bases, before ranking (an empty set matches nothing).
+    base_clause, base_params = scope.sql_filter("d.knowledge_base_id")
+    if base_clause:
+        clauses.append(base_clause)
+        params.update(base_params)
     if doc_type:
         clauses.append("d.doc_type = :doc_type")
         params["doc_type"] = doc_type
@@ -123,7 +132,7 @@ class VectorSearchService:
         self,
         query_embedding: List[float],
         db: AsyncSession,
-        organization_id: UUID,
+        scope: KnowledgeScope,
         top_k: Optional[int] = None,
         doc_type: Optional[str] = None,
         department: Optional[str] = None,
@@ -131,7 +140,7 @@ class VectorSearchService:
         document_filter: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
         k = top_k or self.top_k
-        where, params = _filters(organization_id, doc_type, department, document_ids, document_filter)
+        where, params = _filters(scope, doc_type, department, document_ids, document_filter)
         params.update({
             "embedding": _vector_literal(query_embedding),
             "embedding_provider": embedding_service.provider,
@@ -174,11 +183,11 @@ class VectorSearchService:
         query_embedding: List[float],
         document_id: UUID,
         db: AsyncSession,
-        organization_id: UUID,
+        scope: KnowledgeScope,
         top_k: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         return await self.search_similar_chunks(
-            query_embedding=query_embedding, db=db, organization_id=organization_id,
+            query_embedding=query_embedding, db=db, scope=scope,
             top_k=top_k, document_ids=[document_id],
         )
 
@@ -186,7 +195,7 @@ class VectorSearchService:
         self,
         chunk_ids: List[str],
         db: AsyncSession,
-        organization_id: UUID,
+        scope: KnowledgeScope,
         *,
         span: int = 1,
         same_section: bool = True,
@@ -199,6 +208,7 @@ class VectorSearchService:
         """
         if not chunk_ids:
             return {}
+        base_clause, base_params = scope.sql_filter("d.knowledge_base_id")
         sql = text(
             _SELECT
             + """, t.id AS target_id
@@ -211,10 +221,12 @@ class VectorSearchService:
               AND c.organization_id = :organization_id
               AND d.organization_id = :organization_id AND d.status = 'completed'
             """
+            + (f"AND {base_clause} " if base_clause else "")
             + ("AND c.section_title IS NOT DISTINCT FROM t.section_title " if same_section else "")
             + "ORDER BY t.id, c.chunk_index"
         )
-        params = {"ids": [UUID(i) for i in chunk_ids], "organization_id": organization_id, "span": span}
+        params = {"ids": [UUID(i) for i in chunk_ids], "organization_id": scope.organization_id, "span": span,
+                  **base_params}
         try:
             async with db.begin_nested():
                 rows = (await db.execute(sql, params)).mappings().all()
@@ -230,20 +242,23 @@ class VectorSearchService:
         self,
         chunk_id: UUID,
         db: AsyncSession,
-        organization_id: UUID,
+        scope: KnowledgeScope,
         n_before: int = 1,
         n_after: int = 1,
     ) -> List[Dict[str, Any]]:
         """Kept for callers of the old API: the chunk and its neighbours, in order."""
         span = max(n_before, n_after)
         neighbours = (await self.get_neighbors_batch(
-            [str(chunk_id)], db, organization_id, span=span, same_section=False
+            [str(chunk_id)], db, scope, span=span, same_section=False
         )).get(str(chunk_id), [])
+        base_clause, base_params = scope.sql_filter("d.knowledge_base_id")
         sql = text(_SELECT + """ FROM chunks c JOIN documents d ON d.id = c.document_id
                    WHERE c.id = :id AND c.organization_id = :organization_id
-                     AND d.organization_id = :organization_id""")
+                     AND d.organization_id = :organization_id"""
+                   + (f" AND {base_clause}" if base_clause else ""))
         async with db.begin_nested():
-            target = (await db.execute(sql, {"id": chunk_id, "organization_id": organization_id})).mappings().first()
+            target = (await db.execute(sql, {"id": chunk_id, "organization_id": scope.organization_id,
+                                             **base_params})).mappings().first()
         if target is None:
             return []
         rows = [_row_to_chunk(target, is_target=True)] + [{**n, "is_target": False} for n in neighbours]

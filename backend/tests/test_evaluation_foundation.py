@@ -1,4 +1,5 @@
 import json
+from uuid import uuid4
 
 import pytest
 
@@ -154,9 +155,18 @@ def test_context_precision_counts_evidence_items_not_duplicate_parent_ids():
 
 
 def test_semantic_cache_scope_isolated_by_filters():
+    from app.services.knowledge import KnowledgeScope
+
     cache = SemanticCache()
-    assert cache.scope_key("finance", "treasury") != cache.scope_key("hr", "treasury")
-    assert cache.scope_key(None, None) != cache.scope_key("finance", None)
+    org = uuid4()
+    everything = KnowledgeScope.everything(org)
+    assert cache.scope_key("finance", "treasury", everything) != cache.scope_key("hr", "treasury", everything)
+    assert cache.scope_key(None, None, everything) != cache.scope_key("finance", None, everything)
+    # Readers with different knowledge bases never share an entry.
+    one, two = uuid4(), uuid4()
+    assert cache.scope_key(None, None, everything) != cache.scope_key(None, None, KnowledgeScope.only(org, {one}))
+    assert cache.scope_key(None, None, KnowledgeScope.only(org, {one})) !=         cache.scope_key(None, None, KnowledgeScope.only(org, {two}))
+    assert cache.scope_key(None, None, KnowledgeScope.only(org, {one, two})) ==         cache.scope_key(None, None, KnowledgeScope.only(org, {two, one}))
 
 
 @pytest.mark.asyncio

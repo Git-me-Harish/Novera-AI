@@ -13,6 +13,7 @@ from app.evaluation.runner import category_breakdown, example_category
 from app.evaluation.schemas import EvaluationCaseResult, GoldenExample
 from app.services.evaluation import drafting, service
 from app.services.evaluation.drafting import Draft, Passage
+from tests.knowledge_rows import general_base_row
 
 P1 = Passage("c1", "d1", "Lending_Policy_Handbook.pdf",
              "FOIR is the Fixed Obligation to Income Ratio.\nThe FOIR of a household must not exceed 50% of "
@@ -221,7 +222,8 @@ async def org_with_documents():
     orgs = [Organization(id=uuid4(), name=f"e-{tag}-{i}", slug=f"e-{tag}-{i}", display_name="E") for i in range(2)]
     admins = [User(id=uuid4(), email=f"e{i}-{tag}@example.invalid", username=f"e{i}-{tag}", hashed_password="x",
                    organization_id=orgs[i].id, role="admin") for i in range(2)]
-    docs = [Document(id=uuid4(), organization_id=orgs[0].id, filename=f"Manual-{d}.pdf",
+    bases = [general_base_row(org.id) for org in orgs]
+    docs = [Document(id=uuid4(), organization_id=orgs[0].id, knowledge_base_id=bases[0].id, filename=f"Manual-{d}.pdf",
                      original_filename=f"Manual-{d}.pdf", file_path="/dev/null", file_size_bytes=1,
                      file_hash=f"{tag}{d}", doc_type="policy", status="completed") for d in range(2)]
     dims = settings.embedding_dimensions
@@ -231,6 +233,8 @@ async def org_with_documents():
               for d in range(2) for i in range(6)]
     async with direct_session() as db:
         db.add_all(orgs)
+        await db.flush()
+        db.add_all(bases)
         await db.flush()
         db.add_all(admins + docs)
         await db.flush()

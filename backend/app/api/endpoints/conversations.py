@@ -20,7 +20,8 @@ from app.core.config import settings
 from app.db.session import get_db
 from app.models.conversation import TITLE_MAX_LENGTH
 from app.models.user import User
-from app.services.generation.visibility import for_viewer
+from app.services.generation.visibility import for_viewer, sees_sources
+from app.services.knowledge.access import scope_for, withheld_ids, withheld_message
 from app.services.generation.context_manager import context_manager
 from app.services.generation.conversation_manager import (
     HIGHLIGHT_END,
@@ -73,6 +74,25 @@ def _restorable_until(conversation) -> Optional[str]:
     return (conversation.deleted_at + timedelta(days=settings.conversation_delete_retention_days)).isoformat()
 
 
+async def _readable(db: AsyncSession, user: Principal, messages) -> list[dict[str, Any]]:
+    """Messages as this reader may see them now.
+
+    An answer that drew on a knowledge base the reader can no longer reach
+    is replaced with a notice: access that was removed does not live on in
+    old conversations.
+    """
+    hidden = await withheld_ids(db, await scope_for(db, user), messages)
+    return [
+        for_viewer(user, withheld_message(message_dict(m)) if m.id in hidden else message_dict(m))
+        for m in messages
+    ]
+
+
+def _context(user: Principal, conversation) -> dict[str, Any]:
+    # The working context names documents; only those who see sources get it.
+    return (conversation.context or {}) if sees_sources(user) else {}
+
+
 async def load_conversation_dict(
     db: AsyncSession, conversation_id: UUID, user: Principal, *, message_limit: int = 10_000
 ) -> dict[str, Any]:
@@ -83,8 +103,8 @@ async def load_conversation_dict(
         **summary(conversation),
         "user_id": str(conversation.user_id),
         "metadata": conversation.conversation_metadata or {},
-        "context": conversation.context or {},
-        "messages": [for_viewer(user, message_dict(m)) for m in messages],
+        "context": _context(user, conversation),
+        "messages": await _readable(db, user, messages),
     }
 
 
@@ -107,6 +127,7 @@ async def list_conversations(
         items, next_cursor = await conversation_store.list(
             db, organization_id=_tenant(user), user_id=user.id, limit=limit, cursor=cursor,
             q=q, archived=archived, pinned_only=pinned, deleted=deleted,
+            scope=await scope_for(db, user),
         )
     except ValueError:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid cursor")
@@ -158,8 +179,8 @@ async def get_conversation(
         **summary(conversation),
         "user_id": str(conversation.user_id),
         "metadata": conversation.conversation_metadata or {},
-        "context": conversation.context or {},
-        "messages": [for_viewer(user, message_dict(m)) for m in messages],
+        "context": _context(user, conversation),
+        "messages": await _readable(db, user, messages),
         "has_more_before": has_more,
     }
 

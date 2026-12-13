@@ -28,6 +28,8 @@ from app.services.ai.registry import ChatChain, chat_chain_for, utility_chain
 from app.services.generation.grounding import grade_confidence, verify_answer
 from app.services.ai.pricing import estimate_cost
 from app.services.ai.types import ProviderNotConfigured
+from app.services.knowledge import KnowledgeScope
+from app.services.knowledge.access import outside_scope, source_document_ids
 
 
 class ConversationAccessError(LookupError):
@@ -84,8 +86,14 @@ class ChatService:
         return_evidence: bool = False,
         store: Optional[ConversationStoreProtocol] = None,
         chain_override: Optional[ChatChain] = None,
+        *,
+        scope: KnowledgeScope,
     ) -> dict[str, Any]:
         """Answer one chat turn.
+
+        ``scope`` is the asker's reach: which knowledge bases retrieval,
+        the answer cache and earlier answers in the conversation may draw on.
+        It is required so a caller cannot forget it.
 
         ``return_evidence`` adds the retrieved chunks and stage timings under
         ``evidence`` so offline evaluation scores this exact code path.
@@ -98,6 +106,10 @@ class ChatService:
         import time
 
         query = guardrails_service.normalize_input(query)
+
+        if str(scope.organization_id) != str(organization_id):
+            # Fail closed: a reach computed for another organization.
+            raise PermissionError("knowledge scope does not match the organization")
 
         store = store or conversation_store
 
@@ -139,7 +151,7 @@ class ChatService:
             logger.warning(f"Input validation failed: {error_msg}")
             rejected = await self._generate_conversational_response(
                 query, conversation, user_id, organization_id, db, error_msg,
-                is_error=True, chain=chain, store=store,
+                is_error=True, chain=chain, store=store, scope=scope,
             )
             # The stream endpoint iterates the result; a bare dict crashed it.
             return _single_event_stream(rejected) if stream else rejected
@@ -158,7 +170,7 @@ class ChatService:
             prior_history: list[dict] = []
         else:
             prior_history = await store.recent_history(
-                db, conversation, settings.conversation_prompt_turns
+                db, conversation, settings.conversation_prompt_turns, scope=scope
             )
         is_first_turn = not prior_history
         conversation_id = str(conversation.id)
@@ -211,10 +223,8 @@ class ChatService:
                 semantic_cache_embedding = await embedding_service.embed_query(
                     reformulated_query
                 )
-                semantic_cache_scope = semantic_cache.scope_key(doc_type, department)
-                semantic_cache_fingerprint = await semantic_cache.corpus_fingerprint(
-                    db, organization_id
-                )
+                semantic_cache_scope = semantic_cache.scope_key(doc_type, department, scope)
+                semantic_cache_fingerprint = await semantic_cache.corpus_fingerprint(db, scope)
                 semantic_cached_response = await semantic_cache.lookup(
                     db,
                     organization_id=organization_id,
@@ -224,6 +234,12 @@ class ChatService:
                     corpus_fingerprint=semantic_cache_fingerprint,
                     generation_model=model_label,
                 )
+                if semantic_cached_response and await outside_scope(
+                    db, scope, source_document_ids(semantic_cached_response.get("sources"))
+                ):
+                    # Belt and braces: never replay an answer citing a
+                    # document this reader cannot reach.
+                    semantic_cached_response = None
                 if semantic_cached_response and trace:
                     trace.event(
                         "semantic_cache_hit",
@@ -255,7 +271,7 @@ class ChatService:
                 retrieval_result = await retrieval_pipeline.retrieve(
                     query=reformulated_query,
                     db=db,
-                    organization_id=organization_id,
+                    scope=scope,
                     top_k=settings.global_search_top_k,
                     doc_type=doc_type,
                     department=department,
@@ -650,6 +666,8 @@ class ChatService:
         is_error: bool = False,
         chain: Optional[ChatChain] = None,
         store: Optional[ConversationStoreProtocol] = None,
+        *,
+        scope: KnowledgeScope,
     ) -> dict[str, Any]:
         store = store or conversation_store
         if conversation is None:
@@ -658,7 +676,7 @@ class ChatService:
             )
             history: list[dict] = []
         else:
-            history = await store.recent_history(db, conversation, 2)
+            history = await store.recent_history(db, conversation, 2, scope=scope)
         await store.append_message(db, conversation, "user", query)
 
         try:

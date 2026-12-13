@@ -25,6 +25,7 @@ from app.services.embedding.embedding_service import embedding_service
 from app.services.ai.pricing import estimate_cost
 from app.services.generation.chat_service import chat_service
 from app.services.generation.conversation_manager import InMemoryConversationStore
+from app.services.knowledge.scope import KnowledgeScope
 
 _ABSTENTION_REASONS = {"insufficient_context", "ungrounded", "output_guardrail_rejected", "blocked"}
 _FAILURE_REASONS = {"provider_unavailable", "error"}
@@ -111,8 +112,9 @@ async def collect_retrieval(examples: list[GoldenExample]) -> list[dict[str, Any
         prediction: dict[str, Any] = {"id": example.id, "retrieved": [], "answer": "", "mode": "retrieval_only"}
         try:
             async with organization_session(UUID(example.tenant)) as db:
+                # Evaluation measures the whole corpus: every knowledge base.
                 result = await retrieval_pipeline.retrieve(
-                    query=example.question, db=db, organization_id=UUID(example.tenant)
+                    query=example.question, db=db, scope=KnowledgeScope.everything(UUID(example.tenant))
                 )
                 metadata = result.get("retrieval_metadata", {}) or {}
                 prediction["retrieved"] = [
@@ -203,6 +205,8 @@ async def collect_predictions(
                     # Real chat path, but nothing written to the tenant's history.
                     store=store,
                     chain_override=chain_override,
+                    # The answer key measures the whole corpus.
+                    scope=KnowledgeScope.everything(organization_id),
                 )
                 await db.rollback()
             evidence = result.get("evidence", {})

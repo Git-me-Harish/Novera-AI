@@ -15,6 +15,7 @@ from app.api.dependencies.authorization import tenant_of
 from app.api.dependencies.auth import get_current_admin_user
 from app.core.principal import Principal
 from app.models.user import User
+from app.services.knowledge.access import scope_for
 from app.services.retrieval.pipeline import retrieval_pipeline
 
 
@@ -95,7 +96,7 @@ async def search(
     result = await retrieval_pipeline.retrieve(
         query=query,
         db=db,
-        organization_id=current_user.organization_id,
+        scope=await scope_for(db, current_user),
         top_k=top_k,
         doc_type=doc_type,
         department=department,
@@ -161,7 +162,7 @@ async def search_with_context(
     result = await retrieval_pipeline.retrieve(
         query=query,
         db=db,
-        organization_id=current_user.organization_id,
+        scope=await scope_for(db, current_user),
         top_k=top_k,
         doc_type=doc_type,
         department=department,
@@ -207,10 +208,12 @@ async def search_within_document(
     """
     organization_id = tenant_of(current_user)
     # A document outside the organization is "not found", exactly like one that never existed.
-    owned = (await db.execute(select(Document.id).where(
+    scope = await scope_for(db, current_user)
+    owned = (await db.execute(select(Document.knowledge_base_id).where(
         Document.id == document_id, Document.organization_id == organization_id
-    ))).scalar_one_or_none()
-    if owned is None:
+    ))).first()
+    # Outside the asker's knowledge bases is "not found" too.
+    if owned is None or not scope.allows(owned[0]):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
 
     logger.info(f"Document search: doc_id={document_id}, org={organization_id}")
@@ -219,7 +222,7 @@ async def search_within_document(
         query=query,
         document_id=document_id,
         db=db,
-        organization_id=current_user.organization_id,
+        scope=scope,
         top_k=top_k
     )
     

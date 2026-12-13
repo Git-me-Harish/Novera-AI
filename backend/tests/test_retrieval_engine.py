@@ -11,6 +11,8 @@ from app.services.embedding.embedding_service import embedding_service
 from app.services.retrieval.keyword_search import build_tsquery
 from app.services.retrieval.pipeline import select_evidence
 from app.services.retrieval.reranker import RerankingService
+from tests.knowledge_rows import general_base_row
+from app.services.knowledge import KnowledgeScope
 
 
 # ── Query construction ───────────────────────────────────────────────────────
@@ -106,7 +108,9 @@ async def corpus():
 
     tag = uuid4().hex[:10]
     orgs = [Organization(id=uuid4(), name=f"rt-{tag}-{i}", slug=f"rt-{tag}-{i}", display_name="R") for i in range(2)]
-    docs = [Document(id=uuid4(), organization_id=org.id, filename=f"Manual-{i}.pdf", original_filename="m.pdf",
+    bases = [general_base_row(org.id) for org in orgs]
+    docs = [Document(id=uuid4(), organization_id=org.id, knowledge_base_id=bases[i].id, filename=f"Manual-{i}.pdf",
+                     original_filename="m.pdf",
                      file_path="/dev/null", file_size_bytes=1, file_hash=f"{tag}{i}", doc_type="policy", status="completed")
             for i, org in enumerate(orgs)]
     stamp = dict(embedding_provider=embedding_service.provider, embedding_model=embedding_service.model_name,
@@ -130,6 +134,8 @@ async def corpus():
     async with direct_session() as db:
         db.add_all(orgs)
         await db.flush()
+        db.add_all(bases)
+        await db.flush()
         db.add_all(docs)
         await db.flush()
         db.add_all(chunks)
@@ -146,7 +152,7 @@ async def test_vector_search_is_tenant_and_model_isolated(corpus):
     from app.services.retrieval.vector_search import vector_search_service
 
     async with direct_session() as db:
-        hits = await vector_search_service.search_similar_chunks(_vec(0), db, corpus.org, top_k=10)
+        hits = await vector_search_service.search_similar_chunks(_vec(0), db, KnowledgeScope.everything(corpus.org), top_k=10)
     contents = [h["content"] for h in hits]
     assert contents[0] == "Borrowers repay in weekly instalments."
     assert "Other tenant repayment secret." not in contents and "Old vector." not in contents
@@ -158,7 +164,7 @@ async def test_keyword_search_weights_section_titles_and_isolates_tenants(corpus
     from app.services.retrieval.keyword_search import keyword_search_service
 
     async with direct_session() as db:
-        hits = await keyword_search_service.search_keywords("repayment", db, corpus.org, top_k=10)
+        hits = await keyword_search_service.search_keywords("repayment", db, KnowledgeScope.everything(corpus.org), top_k=10)
     contents = [h["content"] for h in hits]
     # "repayment" is in the section title of the first two (weight A) and only
     # in the body of the third (weight B).
@@ -173,12 +179,12 @@ async def test_neighbours_are_batched_and_stay_in_section(corpus):
 
     first, second = str(corpus.chunks[0].id), str(corpus.chunks[1].id)
     async with direct_session() as db:
-        neighbours = await vector_search_service.get_neighbors_batch([first, second], db, corpus.org)
+        neighbours = await vector_search_service.get_neighbors_batch([first, second], db, KnowledgeScope.everything(corpus.org))
     assert [n["chunk_id"] for n in neighbours[first]] == [second]
     # chunk 1's other neighbour (index 2) is a different section.
     assert [n["chunk_id"] for n in neighbours[second]] == [first]
     async with direct_session() as db:
-        assert await vector_search_service.get_neighbors_batch([first], db, corpus.other_org) == {}
+        assert await vector_search_service.get_neighbors_batch([first], db, KnowledgeScope.everything(corpus.other_org)) == {}
 
 
 async def test_failed_search_does_not_roll_back_the_request(corpus):
@@ -190,7 +196,7 @@ async def test_failed_search_does_not_roll_back_the_request(corpus):
 
     async with direct_session() as db:
         await db.execute(text("UPDATE chunks SET title = 'kept' WHERE id = :id"), {"id": corpus.chunks[2].id})
-        assert await vector_search_service.search_similar_chunks([0.1, 0.2], db, corpus.org) == []  # wrong size
+        assert await vector_search_service.search_similar_chunks([0.1, 0.2], db, KnowledgeScope.everything(corpus.org)) == []  # wrong size
         await db.commit()
     async with direct_session() as db:
         assert (await db.execute(select(Chunk.title).where(Chunk.id == corpus.chunks[2].id))).scalar_one() == "kept"
@@ -206,5 +212,5 @@ async def test_hybrid_survives_embedding_outage_with_keyword_results(corpus, mon
     monkeypatch.setattr(embedding_service, "embed_query", down)
     async with direct_session() as db:
         hits = await hybrid_search_service.search_with_context_expansion(
-            query="weekly repayment", db=db, organization_id=corpus.org, top_k=5)
+            query="weekly repayment", db=db, scope=KnowledgeScope.everything(corpus.org), top_k=5)
     assert hits and all("keyword" in h.get("retrieval_method", []) or h.get("is_expanded_context") for h in hits)

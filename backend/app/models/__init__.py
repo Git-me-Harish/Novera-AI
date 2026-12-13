@@ -8,6 +8,7 @@ from app.models.tenancy import AuditEvent, OrganizationInvitation, OrganizationM
 from app.models.evaluation import EvalSet, EvalCase
 from app.models.platform import PlatformRoleAssignment
 from app.models.support import SupportGrant
+from app.models.knowledge import Group, GroupMember, KnowledgeBase, KnowledgeBaseGrant
 
 __all__ = [
     'Organization',
@@ -28,4 +29,8 @@ __all__ = [
     'EvalCase',
     'PlatformRoleAssignment',
     'SupportGrant',
+    'KnowledgeBase',
+    'Group',
+    'GroupMember',
+    'KnowledgeBaseGrant',
 ]

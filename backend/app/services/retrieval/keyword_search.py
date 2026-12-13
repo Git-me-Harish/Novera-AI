@@ -18,6 +18,7 @@ from loguru import logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.knowledge.scope import KnowledgeScope
 from app.services.retrieval.vector_search import _SELECT, _filters, _row_to_chunk
 
 MAX_TERMS = 32
@@ -48,7 +49,7 @@ class KeywordSearchService:
         self,
         query: str,
         db: AsyncSession,
-        organization_id: UUID,
+        scope: KnowledgeScope,
         top_k: Optional[int] = None,
         doc_type: Optional[str] = None,
         department: Optional[str] = None,
@@ -57,7 +58,7 @@ class KeywordSearchService:
         ts_query = build_tsquery(query)
         if not ts_query:
             return []
-        where, params = _filters(organization_id, doc_type, department, None, document_filter)
+        where, params = _filters(scope, doc_type, department, None, document_filter)
         params.update({"ts_query": ts_query, "limit": top_k or self.default_top_k})
         sql = text(
             _SELECT

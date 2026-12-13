@@ -8,13 +8,15 @@ from typing import Any
 from uuid import UUID
 
 from loguru import logger
-from sqlalchemy import func, select, update
+from sqlalchemy import Text, cast, func, select, update
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models.document import Chunk, Document
 from app.models.response_cache import ResponseCacheEntry
 from app.services.embedding.embedding_service import embedding_service
+from app.services.knowledge import KnowledgeScope
 
 
 # v2: entries carry the grounding verdict and confidence of the stored answer.
@@ -24,33 +26,40 @@ CACHE_VERSION = "semantic-v2-grounded"
 class SemanticCache:
     """A conservative answer cache that never crosses tenant/corpus boundaries."""
 
-    def scope_key(self, doc_type: str | None, department: str | None) -> str:
-        raw = f"doc_type={doc_type or '*'}|department={department or '*'}"
+    def scope_key(
+        self, doc_type: str | None, department: str | None, knowledge: KnowledgeScope
+    ) -> str:
+        # Readers with different knowledge bases never share an entry, even
+        # when their questions and filters match.
+        raw = (f"doc_type={doc_type or '*'}|department={department or '*'}"
+               f"|knowledge={knowledge.key()}")
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
-    async def corpus_fingerprint(
-        self, db: AsyncSession, organization_id: UUID
-    ) -> str:
+    async def corpus_fingerprint(self, db: AsyncSession, scope: KnowledgeScope) -> str:
+        """Moves whenever the documents this reader can reach change."""
+        in_scope = [
+            Document.organization_id == scope.organization_id,
+            Document.status == "completed",
+        ]
+        if not scope.is_everything:
+            in_scope.append(Document.knowledge_base_id.in_(list(scope.base_ids)))
         result = await db.execute(
             select(
                 func.count(Document.id),
                 func.max(Document.processed_date),
                 func.max(Document.file_hash),
-            ).where(
-                Document.organization_id == organization_id,
-                Document.status == "completed",
-            )
+                # Moving a document between bases changes the set, not the
+                # counts or dates, so the set itself is part of the print.
+                func.md5(cast(func.array_agg(aggregate_order_by(Document.id, Document.id)), Text)),
+            ).where(*in_scope)
         )
-        count, latest_processed, latest_hash = result.one()
+        count, latest_processed, latest_hash, members = result.one()
         # Chunk edits change answers without touching the document row, so
         # the fingerprint must also move when any chunk is edited.
         chunk_result = await db.execute(
             select(func.count(Chunk.id), func.max(Chunk.edited_at))
             .join(Document, Chunk.document_id == Document.id)
-            .where(
-                Document.organization_id == organization_id,
-                Document.status == "completed",
-            )
+            .where(*in_scope)
         )
         chunk_count, latest_edit = chunk_result.one()
         raw = "|".join(
@@ -60,6 +69,7 @@ class SemanticCache:
                 str(latest_hash or ""),
                 str(chunk_count or 0),
                 latest_edit.isoformat() if latest_edit else "",
+                str(members or ""),
             ]
         )
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
