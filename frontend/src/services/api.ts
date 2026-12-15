@@ -325,6 +325,11 @@ export interface ChatMessage {
     finish_reason?: string | null;
     /** Follow-up questions already written for this answer. */
     follow_ups?: string[];
+    /**
+     * The answer drew on a knowledge base this person can no longer read;
+     * the server replaced its text with a notice.
+     */
+    withheld?: boolean;
   };
 }
 
@@ -388,6 +393,8 @@ export interface ChatResponse {
 
 export interface Document {
   id: string;
+  /** The knowledge base it belongs to: who can read it follows the base. */
+  knowledge_base_id: string;
   filename: string;
   doc_type: string;
   department: string | null;
@@ -895,13 +902,16 @@ class APIService {
     file: File,
     docType: string,
     department?: string,
-    onProgress?: (fraction: number) => void
+    onProgress?: (fraction: number) => void,
+    knowledgeBaseId?: string
   ): Promise<any> {
     const formData = new FormData();
     formData.append('file', file);
 
     const params: any = { doc_type: docType };
     if (department) params.department = department;
+    // Without one, the server puts the document in the General base.
+    if (knowledgeBaseId) params.knowledge_base_id = knowledgeBaseId;
 
     const response = await client.post('/documents/upload', formData, {
       headers: {
@@ -917,13 +927,15 @@ class APIService {
     files: File[],
     docType: string,
     department?: string,
-    onProgress?: (fraction: number) => void
+    onProgress?: (fraction: number) => void,
+    knowledgeBaseId?: string
   ): Promise<any> {
     const formData = new FormData();
     files.forEach((file) => formData.append('files', file));
 
     const params: any = { doc_type: docType };
     if (department) params.department = department;
+    if (knowledgeBaseId) params.knowledge_base_id = knowledgeBaseId;
 
     const response = await client.post('/documents/upload-multiple', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },

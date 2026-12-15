@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { Activity, Bot, Building2, ChevronsLeft, ChevronsRight, ClipboardCheck, FileText, History, LayoutGrid, LifeBuoy, LogOut, Menu as MenuIcon, MessageSquare, Monitor, Moon, Palette, Pin, Plus, ScrollText, Search, Sun, User, Users, X } from 'lucide-react';
+import { Activity, Bot, Building2, ChevronsLeft, ChevronsRight, ClipboardCheck, FileText, History, LayoutGrid, Library, LifeBuoy, LogOut, Menu as MenuIcon, MessageSquare, Monitor, Moon, Palette, Pin, Plus, ScrollText, Search, Sun, User, Users, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useAppearance, type ModePreference } from '../contexts/AppearanceContext';
 import { useConversation } from '../contexts/ConversationContext';
@@ -30,6 +30,7 @@ const WORKSPACE_NAV: NavEntry[] = [
 const ADMIN_NAV: NavEntry[] = [
   { to: '/admin', label: 'Overview', icon: <LayoutGrid className="h-[18px] w-[18px]" />, end: true, permission: 'usage.read' },
   { to: '/admin/members', label: 'Members', icon: <Users className="h-[18px] w-[18px]" />, permission: 'members.read' },
+  { to: '/admin/knowledge', label: 'Knowledge access', icon: <Library className="h-[18px] w-[18px]" />, permission: 'knowledge_bases.manage' },
   { to: '/admin/usage', label: 'Usage & limits', icon: <Activity className="h-[18px] w-[18px]" />, permission: 'usage.read' },
   { to: '/admin/audit', label: 'Audit log', icon: <ScrollText className="h-[18px] w-[18px]" />, permission: 'audit.read' },
   { to: '/admin/ai', label: 'AI models', icon: <Bot className="h-[18px] w-[18px]" />, permission: 'settings.ai.read' },

@@ -45,7 +45,7 @@ const FOLLOW_UP_FINISH = new Set(['stop', 'length', 'semantic_cache']);
 
 /** Mirrors the server: verified answers from the documents get follow-ups. */
 function wantsFollowUps(metadata?: ChatMessage['metadata']): boolean {
-  if (!metadata || metadata.error) return false;
+  if (!metadata || metadata.error || metadata.withheld) return false;
   if (!FOLLOW_UP_FINISH.has(metadata.finish_reason ?? '')) return false;
   const verdict = metadata.grounding?.verdict;
   return !verdict || verdict === 'grounded' || verdict === 'repaired';

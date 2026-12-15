@@ -36,6 +36,7 @@ const StaffPage = lazy(() => import('./pages/platform/StaffPage'));
 const PlatformAuditPage = lazy(() => import('./pages/platform/PlatformAuditPage'));
 const PlatformSupportPage = lazy(() => import('./pages/platform/SupportPage'));
 const SupportAccessPage = lazy(() => import('./pages/admin/SupportAccessPage'));
+const KnowledgeAccessPage = lazy(() => import('./pages/admin/KnowledgeAccessPage'));
 
 const admin = (page: JSX.Element) => <ProtectedRoute adminOnly>{page}</ProtectedRoute>;
 const needs = (permission: string, page: JSX.Element) => <PlatformPermission permission={permission}>{page}</PlatformPermission>;
@@ -93,6 +94,7 @@ function AppRoutes() {
 
                       <Route path="/admin" element={admin(<AdminOverviewPage />)} />
                       <Route path="/admin/members" element={admin(<MembersPage />)} />
+                      <Route path="/admin/knowledge" element={admin(<KnowledgeAccessPage />)} />
                       <Route path="/admin/usage" element={admin(<UsagePage />)} />
                       <Route path="/admin/audit" element={admin(<AuditLogPage />)} />
                       <Route path="/admin/ai" element={admin(<AISettingsPage />)} />

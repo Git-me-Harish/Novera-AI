@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FileText, Search, Upload, X } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { FileText, FolderInput, Search, Upload, X } from 'lucide-react';
 import api, { errorMessage, type Document } from '../services/api';
+import knowledgeApi, { MAX_MOVE, type KnowledgeBase, type KnowledgeGroup } from '../services/knowledge';
 import { useAuth } from '../contexts/AuthContext';
 import UploadModal from '../components/documents/UploadModal';
 import DocumentCard from '../components/documents/DocumentCard';
-import { Button, EmptyState, IconButton, Input, Modal, Notice, PageHeader, Pagination, Select, Skeleton, Tabs } from '../ui';
+import MoveDocumentsModal from '../components/knowledge/MoveDocumentsModal';
+import { Button, Checkbox, EmptyState, IconButton, Input, Modal, Notice, PageHeader, Pagination, Select, Skeleton, Tabs } from '../ui';
 import { toast } from '../utils/toast';
 
 type StatusFilter = 'all' | 'completed' | 'processing' | 'failed';
@@ -15,6 +18,14 @@ export default function DocumentsPage() {
   const { can } = useAuth();
   // Administrators, and support sessions with edit access; view-only support reads.
   const canWrite = can('documents.write');
+  // Moving a document changes who can read it: owners and administrators only.
+  const canMove = can('knowledge_bases.manage');
+  const [params, setParams] = useSearchParams();
+  const base = params.get('base') ?? 'all';
+  const [bases, setBases] = useState<KnowledgeBase[]>([]);
+  const [groups, setGroups] = useState<KnowledgeGroup[]>([]);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [moving, setMoving] = useState<Document[] | null>(null);
   const [documents, setDocuments] = useState<Document[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -45,6 +56,25 @@ export default function DocumentsPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  // Knowledge bases are only shown once there is more than one.
+  const loadBases = useCallback(async () => {
+    try {
+      const [b, g] = await Promise.all([knowledgeApi.bases(), canMove ? knowledgeApi.groups() : Promise.resolve([])]);
+      setBases(b);
+      setGroups(g);
+    } catch {
+      setBases([]);
+    }
+  }, [canMove]);
+  useEffect(() => { loadBases(); }, [loadBases]);
+  const several = bases.length > 1;
+  const baseName = useMemo(() => Object.fromEntries(bases.map((b) => [b.id, b.name])), [bases]);
+  const setBase = (next: string) => {
+    const copy = new URLSearchParams(params);
+    if (next === 'all') copy.delete('base'); else copy.set('base', next);
+    setParams(copy, { replace: true });
+  };
+
   // Poll only while something is still being indexed, and not in background tabs.
   const indexing = documents.some((d) => d.status === 'processing' || d.status === 'pending');
   useEffect(() => {
@@ -71,13 +101,15 @@ export default function DocumentsPage() {
       if (status === 'processing' && !(d.status === 'processing' || d.status === 'pending')) return false;
       if (status !== 'all' && status !== 'processing' && d.status !== status) return false;
       if (type !== 'all' && d.doc_type !== type) return false;
+      if (base !== 'all' && d.knowledge_base_id !== base) return false;
       if (!q) return true;
       return [d.filename, d.doc_type, d.department ?? ''].some((v) => v.toLowerCase().includes(q));
     });
-  }, [documents, status, type, query]);
+  }, [documents, status, type, query, base]);
 
-  // A new filter starts from the first page; a shrinking list never leaves an empty page.
-  useEffect(() => setPage(1), [status, type, query]);
+  // A new filter starts from the first page and a fresh selection; a
+  // shrinking list never leaves an empty page.
+  useEffect(() => { setPage(1); setSelected(new Set()); }, [status, type, query, base]);
   const pages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
   const current = Math.min(page, pages);
   const shown = visible.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
@@ -97,7 +129,16 @@ export default function DocumentsPage() {
     }
   };
 
-  const filtered = query.trim() !== '' || status !== 'all' || type !== 'all';
+  const filtered = query.trim() !== '' || status !== 'all' || type !== 'all' || base !== 'all';
+  const selectable = canMove && several;
+  const chosen = documents.filter((d) => selected.has(d.id));
+  const allShownChosen = visible.length > 0 && visible.slice(0, MAX_MOVE).every((d) => selected.has(d.id));
+  const toggle = (doc: Document, on: boolean) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(doc.id); else next.delete(doc.id);
+      return next;
+    });
 
   return (
     <div className="mx-auto w-full max-w-content px-4 py-8 sm:px-6 lg:px-10 lg:py-12">
@@ -131,6 +172,12 @@ export default function DocumentsPage() {
               </IconButton>
             )}
           </div>
+          {several && (
+            <Select value={base} onChange={(e) => setBase(e.target.value)} aria-label="Knowledge base" className="sm:w-56">
+              <option value="all">All knowledge bases</option>
+              {bases.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </Select>
+          )}
           {types.length > 1 && (
             <Select value={type} onChange={(e) => setType(e.target.value)} aria-label="Document type" className="sm:w-48">
               <option value="all">All types</option>
@@ -178,9 +225,35 @@ export default function DocumentsPage() {
                 </Notice>
               </div>
             )}
+            {selectable && (
+              <div className="mb-3 flex min-h-11 flex-wrap items-center gap-x-4 gap-y-2 rounded-md bg-surface px-4 py-2" aria-live="polite">
+                <Checkbox
+                  label={selected.size ? `${selected.size} selected` : `Select all ${Math.min(visible.length, MAX_MOVE)}`}
+                  checked={allShownChosen}
+                  onChange={(e) => setSelected(e.target.checked ? new Set(visible.slice(0, MAX_MOVE).map((d) => d.id)) : new Set())}
+                />
+                {selected.size > 0 && (
+                  <div className="ml-auto flex gap-2">
+                    <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>Clear</Button>
+                    <Button size="sm" leading={<FolderInput className="h-4 w-4" />} onClick={() => setMoving(chosen)} disabled={selected.size > MAX_MOVE}>
+                      Move to…
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
             <ul className="divide-y divide-border rounded-md border border-border bg-canvas" aria-live="polite">
               {shown.map((doc) => (
-                <DocumentCard key={doc.id} document={doc} canManage={canWrite} onDelete={setPendingDelete} />
+                <DocumentCard
+                  key={doc.id}
+                  document={doc}
+                  canManage={canWrite}
+                  onDelete={setPendingDelete}
+                  baseName={several ? baseName[doc.knowledge_base_id] : undefined}
+                  onMove={selectable ? (d) => setMoving([d]) : undefined}
+                  selected={selectable ? selected.has(doc.id) : undefined}
+                  onSelect={selectable ? toggle : undefined}
+                />
               ))}
             </ul>
             <Pagination
@@ -202,7 +275,23 @@ export default function DocumentsPage() {
       </div>
 
       {uploading && canWrite && (
-        <UploadModal knownTypes={types} onClose={() => setUploading(false)} onSuccess={() => load(true)} />
+        <UploadModal
+          knownTypes={types}
+          bases={bases}
+          defaultBaseId={base !== 'all' ? base : undefined}
+          onClose={() => setUploading(false)}
+          onSuccess={() => { load(true); loadBases(); }}
+        />
+      )}
+
+      {moving && (
+        <MoveDocumentsModal
+          documents={moving}
+          bases={bases}
+          groups={groups}
+          onClose={() => setMoving(null)}
+          onMoved={() => { setMoving(null); setSelected(new Set()); load(true); loadBases(); }}
+        />
       )}
 
       <Modal

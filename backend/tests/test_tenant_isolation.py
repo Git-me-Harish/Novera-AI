@@ -97,12 +97,14 @@ REQUESTS = {
     f"PATCH {rp.V1}/knowledge-groups/{{group_id}}": {"json": {"name": "taken over"}},
     f"PUT {rp.V1}/knowledge-groups/{{group_id}}/members": {"json": {"user_ids": []}},
     f"PUT {rp.V1}/documents/{{document_id}}/knowledge-base": {"json": {"knowledge_base_id": "{knowledge_base_id}"}},
+    f"POST {rp.V1}/documents/knowledge-base/move": {"json": {"document_ids": ["{document_id}"],
+                                                             "knowledge_base_id": "{knowledge_base_id}"}},
     f"POST {rp.V1}/auth/invitations/accept-signed-in": {"json": {"token": "not-an-invitation-" + "x" * 32}},
 }
 
 # Routes that carry a foreign id in the body rather than the path.
 BODY_IDS = {f"POST {rp.V1}/chunks/batch-edit", f"POST {rp.V1}/chat", f"POST {rp.V1}/chat/conversations/bulk-delete",
-            f"POST {rp.V1}/auth/switch-organization"}
+            f"POST {rp.V1}/auth/switch-organization", f"POST {rp.V1}/documents/knowledge-base/move"}
 
 
 def _fill(value, ids: dict):

@@ -7,6 +7,7 @@ import {
   FileText,
   History,
   LayoutDashboard,
+  Library,
   MessageSquare,
   Palette,
   Plus,
@@ -86,6 +87,7 @@ export default function CommandPalette({ isOpen, onClose }: { isOpen: boolean; o
         ? [
             { id: 'admin', group: 'Actions' as const, label: 'Administration overview', icon: <LayoutDashboard className="h-4 w-4" />, run: go('/admin') },
             { id: 'members', group: 'Actions' as const, label: 'Members & invitations', icon: <Users className="h-4 w-4" />, run: go('/admin/members') },
+            { id: 'knowledge', group: 'Actions' as const, label: 'Knowledge access', icon: <Library className="h-4 w-4" />, run: go('/admin/knowledge') },
             { id: 'usage', group: 'Actions' as const, label: 'Usage & limits', icon: <Activity className="h-4 w-4" />, run: go('/admin/usage') },
             { id: 'audit', group: 'Actions' as const, label: 'Audit log', icon: <ScrollText className="h-4 w-4" />, run: go('/admin/audit') },
             { id: 'ai', group: 'Actions' as const, label: 'AI models', icon: <Bot className="h-4 w-4" />, run: go('/admin/ai') },
