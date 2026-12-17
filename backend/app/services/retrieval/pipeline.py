@@ -638,7 +638,9 @@ class RetrievalPipeline:
         from app.services.embedding.embedding_service import embedding_service
         from app.services.retrieval.vector_search import vector_search_service
         
-        query_embedding = await embedding_service.embed_query(query)
+        query_embedding = await embedding_service.embed_query(
+            query, organization_id=scope.organization_id
+        )
         
         search_results = await vector_search_service.search_by_document(
             query_embedding=query_embedding,

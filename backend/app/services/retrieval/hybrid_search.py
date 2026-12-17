@@ -41,12 +41,13 @@ class HybridSearchService:
         self.top_k = settings.retrieval_top_k
         self.rrf_k = RRF_K
 
-    async def _embed(self, query: str, query_embedding: Optional[List[float]]) -> Optional[List[float]]:
+    async def _embed(self, query: str, query_embedding: Optional[List[float]],
+                     organization_id: Any) -> Optional[List[float]]:
         if query_embedding is not None:
             return query_embedding
         started = time.perf_counter()
         try:
-            vector = await embedding_service.embed_query(query)
+            vector = await embedding_service.embed_query(query, organization_id=organization_id)
             _stage("query_embedding", started)
             return vector
         except Exception as exc:
@@ -85,7 +86,8 @@ class HybridSearchService:
             return rows
 
         async def embed() -> Optional[List[float]]:
-            return await self._embed(query, query_embedding) if use_semantic else None
+            return (await self._embed(query, query_embedding, scope.organization_id)
+                    if use_semantic else None)
 
         keyword_results, vector = await asyncio.gather(keyword(), embed())
 

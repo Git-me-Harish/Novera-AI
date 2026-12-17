@@ -544,7 +544,7 @@ async def update_customization(
     update_data = request.dict(exclude_unset=True)
     validate_brand_settings(update_data.get('custom_settings'))
     
-    logger.info(f"Admin {admin.email} updating customization for org {admin.organization_id}")
+    logger.info(f"Admin {admin.id} updating customization for org {admin.organization_id}")
     
     # Handle dark_mode_colors separately since it's a JSONB field
     dark_mode_colors = update_data.pop('dark_mode_colors', None)
@@ -620,7 +620,7 @@ async def upload_logo(
     await db.commit()
     await db.refresh(customization)
     
-    logger.info(f"Admin {admin.email} uploaded {logo_type} logo for organization {organization.name}")
+    logger.info(f"Admin {admin.id} uploaded {logo_type} logo for organization {organization.id}")
     
     return {
         "message": f"{logo_type.capitalize()} logo uploaded successfully",
@@ -683,7 +683,7 @@ async def delete_logo(
     )
     organization = org_result.scalar_one()
     
-    logger.info(f"Admin {admin.email} deleted {logo_type} logo for organization {organization.name}")
+    logger.info(f"Admin {admin.id} deleted {logo_type} logo for organization {organization.id}")
     
     return {"message": f"{logo_type.capitalize()} logo deleted successfully"}
 
@@ -809,7 +809,7 @@ async def reset_customization(
     )
     organization = org_result.scalar_one()
     
-    logger.info(f"Admin {admin.email} reset customization for organization {organization.name}")
+    logger.info(f"Admin {admin.id} reset customization for organization {organization.id}")
     
     return {
         "message": "Customization reset to defaults successfully",
@@ -895,7 +895,7 @@ async def apply_theme_preset(
     )
     organization = org_result.scalar_one()
     
-    logger.info(f"Admin {admin.email} applied preset '{preset_name}' to organization {organization.name}")
+    logger.info(f"Admin {admin.id} applied preset '{preset_name}' to organization {organization.id}")
     
     return {
         "message": f"Theme preset '{preset_name}' applied successfully",

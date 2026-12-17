@@ -15,7 +15,6 @@ FIXES APPLIED:
 """
 from __future__ import annotations
 
-import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -29,6 +28,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from loguru import logger
 
+from app.core import log_redaction
 from app.core.config import settings
 from app.core.redis_manager import redis_manager
 from app.db.session import init_db, close_db
@@ -40,30 +40,11 @@ from app.api.endpoints import (
 )
 from app.middleware.rate_limit import RateLimitMiddleware
 from app.middleware.request_id import RequestIDMiddleware
+from app.middleware.security_headers import SecurityHeadersMiddleware
 
 
 # ── Logging ───────────────────────────────────────────────────────────────────
-logger.remove()
-logger.add(
-    sys.stdout,
-    format=(
-        "<green>{time:YYYY-MM-DD HH:mm:ss}</green> | "
-        "<level>{level: <8}</level> | "
-        "<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - "
-        "<level>{message}</level>"
-    ),
-    level=settings.log_level,
-    colorize=True,
-)
-logger.add(
-    settings.log_file,
-    format="{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | {name}:{function}:{line} - {message}",
-    level=settings.log_level,
-    rotation=settings.log_rotation,
-    retention=settings.log_retention,
-    compression="zip",
-    enqueue=True,          # non-blocking file writes
-)
+log_redaction.configure_logging(log_file=settings.log_file)
 
 
 # ── Lifespan ──────────────────────────────────────────────────────────────────
@@ -188,6 +169,13 @@ app.add_middleware(
 app.add_middleware(GZipMiddleware, minimum_size=2000)
 app.add_middleware(RateLimitMiddleware)
 app.add_middleware(RequestIDMiddleware)
+# Outermost, so every response gets the headers, errors and rate-limit
+# refusals included.
+app.add_middleware(
+    SecurityHeadersMiddleware,
+    index_html=frontend_path / "index.html" if frontend_path else None,
+    hsts=settings.refresh_cookie_is_secure,
+)
 logger.info("✅ Middleware configured (CORS → GZip → RateLimit → RequestID)")
 
 
@@ -226,18 +214,6 @@ branding_path = upload_path / "branding"
 branding_path.mkdir(parents=True, exist_ok=True)
 app.mount("/uploads/branding", StaticFiles(directory=str(branding_path)), name="branding_uploads")
 
-
-@app.middleware("http")
-async def harden_branding_assets(request: Request, call_next):
-    """Logos are tenant-uploaded and may be SVG. Opened directly, an SVG is a
-    document that can run script in this origin; the sandbox CSP stops that,
-    and nosniff stops a mislabelled file being read as HTML."""
-    response = await call_next(request)
-    if request.url.path.startswith("/uploads/branding/"):
-        response.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-    return response
 
 if frontend_path.exists() and (frontend_path / "assets").exists():
     app.mount(

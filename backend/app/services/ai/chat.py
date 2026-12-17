@@ -99,6 +99,7 @@ class OpenAICompatibleChat(ChatClient):
         data = await http.post_json(
             self.label, self._url("/chat/completions"),
             json=payload, headers=self._headers(), timeout=timeout,
+            guard=self.spec.untrusted_endpoint,
         )
         choices = data.get("choices") or []
         usage = data.get("usage") or {}
@@ -120,7 +121,8 @@ class OpenAICompatibleChat(ChatClient):
 
     async def list_models(self, timeout: float = 15.0) -> list[str]:
         data = await http.get_json(self.label, self._url("/models"),
-                                   headers=self._headers(), timeout=timeout)
+                                   headers=self._headers(), timeout=timeout,
+                                   guard=self.spec.untrusted_endpoint)
         return sorted(str(item.get("id")) for item in data.get("data", []) if item.get("id"))
 
 
@@ -161,6 +163,7 @@ class AnthropicChat(ChatClient):
         data = await http.post_json(
             self.label, f"{_base(self.spec, ANTHROPIC_DEFAULT_BASE)}/messages",
             json=payload, headers=self._headers(), timeout=timeout,
+            guard=self.spec.untrusted_endpoint,
         )
         usage = data.get("usage") or {}
         result_usage = Usage(
@@ -180,7 +183,8 @@ class AnthropicChat(ChatClient):
 
     async def list_models(self, timeout: float = 15.0) -> list[str]:
         data = await http.get_json(self.label, f"{_base(self.spec, ANTHROPIC_DEFAULT_BASE)}/models",
-                                   headers=self._headers(), timeout=timeout)
+                                   headers=self._headers(), timeout=timeout,
+                                   guard=self.spec.untrusted_endpoint)
         return sorted(str(item.get("id")) for item in data.get("data", []) if item.get("id"))
 
 
@@ -265,7 +269,8 @@ class GeminiChat(ChatClient):
         url = (f"{_base(self.spec, GEMINI_DEFAULT_BASE)}/models/"
                f"{gemini_model_id(self.spec.model)}:generateContent")
         data = await http.post_json(self.label, url, json=payload,
-                                    headers=self._headers(), timeout=timeout)
+                                    headers=self._headers(), timeout=timeout,
+                                    guard=self.spec.untrusted_endpoint)
         meta = data.get("usageMetadata") or {}
         result_usage = Usage(
             prompt_tokens=int(meta.get("promptTokenCount") or 0),
@@ -290,7 +295,8 @@ class GeminiChat(ChatClient):
 
     async def list_models(self, timeout: float = 15.0) -> list[str]:
         data = await http.get_json(self.label, f"{_base(self.spec, GEMINI_DEFAULT_BASE)}/models",
-                                   headers=self._headers(), timeout=timeout)
+                                   headers=self._headers(), timeout=timeout,
+                                   guard=self.spec.untrusted_endpoint)
         return sorted(
             gemini_model_id(str(item["name"])) for item in data.get("models", [])
             if "generateContent" in (item.get("supportedGenerationMethods") or [])

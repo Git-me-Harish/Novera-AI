@@ -9,7 +9,9 @@ from loguru import logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.dependencies.auth import require_platform
 from app.core.config import settings
+from app.core.principal import Principal
 from app.core.redis_manager import redis_manager
 from app.db.session import get_db
 from app.services.document_processing.job_queue import (
@@ -35,10 +37,14 @@ async def health_check():
 
 
 @router.get("/health/detailed", response_model=dict[str, Any])
-async def detailed_health_check(db: AsyncSession = Depends(get_db)):
+async def detailed_health_check(
+    db: AsyncSession = Depends(get_db),
+    _staff: Principal = Depends(require_platform("platform.tenants.read")),
+):
     """
-    Detailed health check including database, pgvector, Redis, and
-    API key configuration.
+    Detailed health check including database, pgvector, Redis, the document
+    queue and model configuration. Platform staff only; errors are reported
+    by type, never with their message.
     """
     health: dict[str, Any] = {
         "status": "healthy",
@@ -56,7 +62,7 @@ async def detailed_health_check(db: AsyncSession = Depends(get_db)):
         health["status"] = "unhealthy"
         health["checks"]["database"] = {
             "status": "unhealthy",
-            "message": f"Database connection failed: {e}",
+            "message": f"Database connection failed: {type(e).__name__}",
         }
 
     try:
@@ -75,7 +81,7 @@ async def detailed_health_check(db: AsyncSession = Depends(get_db)):
     except Exception as e:
         health["checks"]["pgvector"] = {
             "status": "warning",
-            "message": f"pgvector check failed: {e}",
+            "message": f"pgvector check failed: {type(e).__name__}",
         }
 
     try:
@@ -93,7 +99,7 @@ async def detailed_health_check(db: AsyncSession = Depends(get_db)):
             pending = await client.xpending(STREAM_KEY, CONSUMER_GROUP)
             metric_keys = [
                 f"{METRICS_PREFIX}{name}"
-                for name in ("succeeded", "failed", "retried", "dead_lettered")
+                for name in ("succeeded", "failed", "retried", "dead_lettered", "dropped")
             ]
             metric_values = await client.mget(metric_keys)
             health["checks"]["document_queue"] = {
@@ -104,7 +110,7 @@ async def detailed_health_check(db: AsyncSession = Depends(get_db)):
                 "metrics": {
                     name: int(value or 0)
                     for name, value in zip(
-                        ("succeeded", "failed", "retried", "dead_lettered"),
+                        ("succeeded", "failed", "retried", "dead_lettered", "dropped"),
                         metric_values,
                     )
                 },
@@ -112,7 +118,7 @@ async def detailed_health_check(db: AsyncSession = Depends(get_db)):
     except Exception as e:
         health["checks"]["redis"] = {
             "status": "degraded",
-            "message": f"Redis check failed: {e}",
+            "message": f"Redis check failed: {type(e).__name__}",
         }
 
     # Configuration only: no provider call, so health checks cost nothing

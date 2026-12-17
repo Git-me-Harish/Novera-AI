@@ -131,7 +131,8 @@ class ChatService:
         # Resolve the tenant's model chain once; every generation in this
         # request (answer, rejection message, cache key) uses the same one.
         try:
-            chain = chain_override or await chat_chain_for(db, organization_id)
+            chain = (chain_override.for_organization(organization_id) if chain_override
+                     else await chat_chain_for(db, organization_id))
         except ProviderNotConfigured as exc:
             logger.error(str(exc))
             chain = None
@@ -178,7 +179,9 @@ class ChatService:
 
         # Query processing + context management:
         processed_query = query_processor.process_query(query)
-        conv_context = await context_manager.get_or_create_context(conversation_id)
+        conv_context = await context_manager.get_or_create_context(
+            conversation_id, organization_id=organization_id
+        )
         if not conv_context.message_count and conversation.context:
             # Redis working memory expired: rehydrate from the durable snapshot.
             conv_context = ConversationContext(conversation_id, dict(conversation.context))
@@ -221,7 +224,7 @@ class ChatService:
         ):
             try:
                 semantic_cache_embedding = await embedding_service.embed_query(
-                    reformulated_query
+                    reformulated_query, organization_id=organization_id
                 )
                 semantic_cache_scope = semantic_cache.scope_key(doc_type, department, scope)
                 semantic_cache_fingerprint = await semantic_cache.corpus_fingerprint(db, scope)
@@ -584,7 +587,8 @@ class ChatService:
         if not settings.enable_output_guardrails or not sources:
             return result
         return await self._ground(result, query=query, context=context, sources=sources,
-                                  retrieval_confidence=retrieval_confidence)
+                                  retrieval_confidence=retrieval_confidence,
+                                  organization_id=chain.organization_id if chain else None)
 
     async def _ground(
         self,
@@ -594,6 +598,7 @@ class ChatService:
         context: str,
         sources: list,
         retrieval_confidence: Optional[float],
+        organization_id: Optional[str] = None,
     ) -> dict[str, Any]:
         """Verify the answer claim by claim against the passages it cites.
 
@@ -605,7 +610,7 @@ class ChatService:
 
         async def _complete(prompt: str, timeout: float) -> Optional[str]:
             response = await llm_service.complete(
-                prompt, chain=utility_chain(), temperature=0.0, max_tokens=600,
+                prompt, chain=utility_chain(organization_id), temperature=0.0, max_tokens=600,
                 json_mode=True, timeout=timeout,
             )
             if response is not None:

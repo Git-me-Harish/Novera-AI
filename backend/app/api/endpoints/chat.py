@@ -432,7 +432,9 @@ async def get_conversation_analytics(
 
         conversation = await load_conversation_dict(db, conversation_id, current_user)
 
-        context = await context_manager.get_or_create_context(conversation_id)
+        context = await context_manager.get_or_create_context(
+            conversation_id, organization_id=current_user.organization_id
+        )
         messages = conversation.get("messages", [])
         user_messages = [m for m in messages if m["role"] == "user"]
         assistant_messages = [m for m in messages if m["role"] == "assistant"]

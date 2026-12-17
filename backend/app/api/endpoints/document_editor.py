@@ -382,7 +382,7 @@ async def batch_edit_chunks(
         organization_id=tenant_of(admin),
     )
     
-    logger.info(f"Admin {admin.email} batch edited {results['successful']} chunks")
+    logger.info(f"Admin {admin.id} batch edited {results['successful']} chunks")
     
     return results
 
@@ -520,7 +520,7 @@ async def generate_chunk_title(
         )
         await db.commit()
         
-        logger.info(f"Admin {admin.email} generated title for chunk {chunk_id}: '{title}'")
+        logger.info(f"Admin {admin.id} generated a title for chunk {chunk_id}")
         
         return {
             "chunk_id": str(chunk_id),
@@ -564,7 +564,7 @@ async def generate_all_titles(
             detail="No chunks found for this document"
         )
     
-    logger.info(f"Admin {admin.email} requested title generation for {len(chunks)} chunks")
+    logger.info(f"Admin {admin.id} requested title generation for {len(chunks)} chunks")
     
     # Generate titles for all chunks
     success_count = 0
@@ -644,7 +644,7 @@ async def update_chunk_title(
     
     await db.commit()
     
-    logger.info(f"Admin {admin.email} manually updated title for chunk {chunk_id}")
+    logger.info(f"Admin {admin.id} manually updated title for chunk {chunk_id}")
     
     return {
         "chunk_id": str(chunk_id),

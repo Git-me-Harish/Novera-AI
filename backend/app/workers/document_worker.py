@@ -10,13 +10,14 @@ from uuid import UUID
 
 import redis.asyncio as aioredis
 from loguru import logger
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app.core.config import settings
 from app.services.document_processing.processor import user_facing_error
 from app.services.document_processing.text_extractor import ExtractionError
 from app.db.row_security import organization_of_document, organization_session, system_session
 from app.models.document import Document
+from app.models.organization import Organization
 from app.services.document_processing.job_queue import (
     CONSUMER_GROUP,
     DEAD_LETTER_STREAM_KEY,
@@ -43,10 +44,51 @@ async def _ensure_group(client) -> None:
             raise
 
 
+SUSPENDED = "organization is suspended"
+SUSPENDED_MESSAGE = "Processing stopped while the organization was suspended. Reprocess it to try again."
+
+
+async def _refusal(document_id: UUID, fields: dict[str, str]) -> str | None:
+    """Why this job must not run, or None when it may.
+
+    The job's organization must match the document's row, and that
+    organization must still be active. A refused job is dropped, never
+    retried: no retry can make it valid, and each attempt would spend.
+    Jobs queued before jobs named their organization are checked by row.
+    """
+    async with system_session("admit a queued document job") as db:
+        row = (await db.execute(
+            select(Document.organization_id, Organization.is_active)
+            .join(Organization, Organization.id == Document.organization_id)
+            .where(Document.id == document_id)
+        )).first()
+    if row is None:
+        return "document or organization no longer exists"
+    named = fields.get("organization_id")
+    if named and named != str(row.organization_id):
+        return "job names a different organization than the document"
+    if not row.is_active:
+        return SUSPENDED
+    return None
+
+
 async def _process_message(client, message_id: str, fields: dict[str, str]) -> None:
     document_id = UUID(fields["document_id"])
     operation = fields.get("operation", "process")
     logger.info("Processing document job {}: {} ({})", message_id, document_id, operation)
+
+    refusal = await _refusal(document_id, fields)
+    if refusal is not None:
+        if refusal == SUSPENDED:
+            # Visible to the organization's admins once it is reactivated.
+            async with system_session("stop a document job of a suspended organization") as db:
+                await db.execute(update(Document).where(Document.id == document_id)
+                                 .values(status="failed", processing_error=SUSPENDED_MESSAGE))
+                await db.commit()
+        await client.xack(STREAM_KEY, CONSUMER_GROUP, message_id)
+        await client.incr(f"{METRICS_PREFIX}dropped")
+        logger.warning("Document job {} dropped: {}", message_id, refusal)
+        return
 
     try:
         if operation == "process":
@@ -222,4 +264,7 @@ async def run() -> None:
 
 
 if __name__ == "__main__":
+    from app.core.log_redaction import configure_logging
+
+    configure_logging()
     asyncio.run(run())

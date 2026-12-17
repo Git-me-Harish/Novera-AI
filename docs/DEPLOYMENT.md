@@ -85,7 +85,12 @@ storage (S3/R2) removes both limits: the worker then becomes its own service
 
 ### Smoke test after every release
 
-- `https://<service>/api/v1/health/detailed` reports the database and Redis as healthy.
+- Signed in as platform staff, `https://<service>/api/v1/health/detailed`
+  reports the database and Redis as healthy. It refuses everyone else;
+  Render's own check uses the public `/api/v1/health`.
+- The response headers of any page include `Content-Security-Policy` and,
+  behind HTTPS, `Strict-Transport-Security`. The browser console shows no
+  "Refused to …" errors.
 - Sign in as the administrator and upload a small PDF. It reaches *Ready* in under a minute.
 - Ask a question that PDF answers. The answer has citations and the
   verification badge, and two follow-up questions appear under it.
@@ -301,6 +306,33 @@ and grants are dropped):
 ```bash
 cd /app && alembic downgrade 20261214_hashed_tokens
 ```
+
+### Runtime protections
+
+- **Caches.** Cached model answers, query embeddings and conversation
+  context are stored per organization in Redis (`llm_cache:<org>:…`,
+  `embedding_cache:query:<org>:…`, `ctx:<org>:…`). Keys written before this
+  release have no organization in them; nothing reads them and they expire
+  on their own (5 minutes for answers, the configured TTL for the rest).
+- **Organizations' own model endpoints** are checked when saved and again
+  on every call. Each call resolves the name, refuses it if any address is
+  private or internal, and connects to the address it checked. Redirects
+  are not followed. `AI_ALLOW_PRIVATE_TENANT_ENDPOINTS=true` turns this
+  off for local development only.
+- **Security headers** go on every response: a Content-Security-Policy
+  (scripts from this origin plus the inline theme script in `index.html`,
+  allowed by its hash, computed from the built file at start-up), no
+  framing, `nosniff`, a referrer policy, a permissions policy that allows
+  only the microphone, and HSTS where cookies are Secure. If you edit the
+  inline script in `frontend/index.html`, nothing else needs changing.
+- **Logs** carry user and organization ids, not email addresses. A filter
+  replaces any address that still appears (in error text, for example)
+  with `[email]`. Tracebacks never print variable values.
+- **Document jobs** name their organization. The worker drops a job whose
+  organization does not match the document, no longer exists, or is
+  suspended (that document is marked failed, so it can be reprocessed
+  after reactivation). Dropped jobs are counted under `dropped` in the
+  detailed health check.
 
 ### Tenancy inventory (read-only, before any tenancy migration)
 

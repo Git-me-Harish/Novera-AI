@@ -67,10 +67,9 @@ PLATFORM_PERMISSIONS = frozenset({
 
 ACCOUNT_PERMISSION = "account.self"
 
-# Findings from the Phase 6 audit that tests pin on routes.
-FINDINGS = {
-    "F12": "Detailed health check is public",
-}
+# Findings from the Phase 6 audit that tests pin on routes. Empty when every
+# pinned finding is fixed (F12, the public detailed health check: 6g).
+FINDINGS: dict[str, str] = {}
 
 
 @dataclass(frozen=True)
@@ -107,7 +106,7 @@ V1 = "/api/v1"
 ROUTE_POLICIES: dict[str, RoutePolicy] = {
     # ── health ──────────────────────────────────────────────────────────────
     f"GET {V1}/health": _public(),
-    f"GET {V1}/health/detailed": _public("F12"),
+    f"GET {V1}/health/detailed": _platform("platform.tenants.read"),
     f"GET {V1}/health/ready": _public(),
     f"GET {V1}/health/live": _public(),
 

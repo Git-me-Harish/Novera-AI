@@ -222,7 +222,7 @@ async def upload_document(
         raise HTTPException(status_code=500, detail="Could not save the document")
 
     try:
-        await document_job_queue.enqueue(document.id)
+        await document_job_queue.enqueue(document.id, organization_id=document.organization_id)
     except Exception as e:
         logger.error(f"Document queue unavailable for {document.id}: {e}")
         document.status = "failed"
@@ -363,7 +363,7 @@ async def upload_multiple_documents(
             await db.refresh(document)
 
             try:
-                await document_job_queue.enqueue(document.id)
+                await document_job_queue.enqueue(document.id, organization_id=document.organization_id)
             except Exception as e:
                 logger.error(f"Document queue unavailable for {document.id}: {e}")
                 document.status = "failed"
@@ -543,7 +543,9 @@ async def reprocess_document(
         raise HTTPException(status_code=404, detail="Document not found or access denied")
 
     try:
-        await document_job_queue.enqueue(document_id, operation="reprocess")
+        await document_job_queue.enqueue(
+            document_id, organization_id=document.organization_id, operation="reprocess"
+        )
     except Exception as e:
         logger.error(f"Document queue unavailable for reprocess {document_id}: {e}")
         raise HTTPException(

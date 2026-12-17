@@ -107,7 +107,10 @@ def _cache_key(chain: ChatChain, system: Optional[str], messages: list[ChatMessa
          temperature, max_tokens, json_mode],
         ensure_ascii=False,
     )
-    return _CACHE_PREFIX + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    # Kept per organization: two tenants asking the same thing never share
+    # an entry, so neither can time the other's questions or receive an
+    # answer produced with the other's model or key.
+    return f"{_CACHE_PREFIX}{chain.organization_id}:{hashlib.sha256(raw.encode('utf-8')).hexdigest()}"
 
 
 async def _cache_get(key: str) -> Optional[ChatResult]:
@@ -174,6 +177,9 @@ class LLMService:
             messages = [ChatMessage("user", messages)]
         temperature = chain.temperature if temperature is None else temperature
         max_tokens = max_tokens or chain.max_tokens
+        # A chain that serves no particular organization never touches the
+        # shared cache (fail closed rather than share across tenants).
+        use_cache = use_cache and chain.organization_id is not None
         key = _cache_key(chain, system, messages, temperature, max_tokens, json_mode)
         if use_cache:
             cached = await _cache_get(key)
