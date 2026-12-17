@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { KeyRound, MoreHorizontal, Pencil, Search, Trash2, UserCheck, UserPlus, UserX, Users, X } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import api, { errorMessage, type AdminUser } from '../../services/api';
+import knowledgeApi, { type KnowledgeBase, type KnowledgeGroup, type MemberReach } from '../../services/knowledge';
 import { useAuth } from '../../contexts/AuthContext';
 import InvitationsPanel from '../../components/admin/InvitationsPanel';
 import CreateUserModal from '../../components/admin/CreateUserModal';
@@ -14,6 +15,23 @@ import { toast } from '../../utils/toast';
 const PAGE = 50;
 type View = 'members' | 'invitations';
 type Confirm = { kind: 'deactivate' | 'delete'; member: AdminUser } | null;
+
+interface Access {
+  bases: KnowledgeBase[];
+  groups: KnowledgeGroup[];
+  reach: Record<string, MemberReach>;
+}
+
+/** What a person's answers may draw on, in one line (computed by the server). */
+function readsLine(reach: MemberReach | undefined, access: Access): string | null {
+  if (!reach) return null;
+  const groupNames = reach.group_ids.map((id) => access.groups.find((g) => g.id === id)?.name).filter(Boolean);
+  const reads = reach.all_bases
+    ? 'All knowledge bases'
+    // In the organization's own order (General first), not the server's id order.
+    : access.bases.filter((b) => reach.knowledge_base_ids?.includes(b.id)).map((b) => b.name).join(', ') || 'No knowledge base';
+  return `Reads ${reach.all_bases ? reads.toLowerCase() : reads}${groupNames.length ? ` · Groups: ${groupNames.join(', ')}` : ''}`;
+}
 
 function Avatar({ member }: { member: AdminUser }) {
   const name = member.full_name || member.username;
@@ -30,6 +48,8 @@ export default function UserManagement() {
   // Administrators manage and invite; a support session only reads the list.
   const canManageMembers = can('members.manage');
   const canInvite = can('members.invite');
+  const canSeeAccess = can('knowledge_bases.manage');
+  const [access, setAccess] = useState<Access | null>(null);
   const [view, setView] = useState<View>('members');
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
@@ -78,6 +98,21 @@ export default function UserManagement() {
   }, [params]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Who reads what: only worth a line once there is a choice to make.
+  useEffect(() => {
+    if (!canSeeAccess) return;
+    let current = true;
+    Promise.all([knowledgeApi.bases(), knowledgeApi.groups(), knowledgeApi.reach()])
+      .then(([bases, groups, reach]) => {
+        if (!current) return;
+        setAccess(bases.length > 1 || groups.length > 0
+          ? { bases, groups, reach: Object.fromEntries(reach.map((r) => [r.user_id, r])) }
+          : null);
+      })
+      .catch(() => { if (current) setAccess(null); });
+    return () => { current = false; };
+  }, [canSeeAccess, members]);
 
   const refreshInviteCount = useCallback(() => {
     api.getOrganizationUsage().then((u) => setPendingInvites(u.quotas.pending_invitations)).catch(() => undefined);
@@ -216,6 +251,9 @@ export default function UserManagement() {
                         <p className="truncate text-caption text-ink-muted">
                           {m.email} · {m.last_login ? `last seen ${formatDistanceToNow(new Date(m.last_login), { addSuffix: true })}` : 'never signed in'}
                         </p>
+                        {access && readsLine(access.reach[m.id], access) && (
+                          <p className="mt-0.5 truncate text-caption text-ink-muted">{readsLine(access.reach[m.id], access)}</p>
+                        )}
                       </div>
                       <div className="hidden flex-wrap justify-end gap-1.5 sm:flex">
                         {!m.is_active && <Badge tone="error">Deactivated</Badge>}

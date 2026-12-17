@@ -135,6 +135,7 @@ ROUTE_POLICIES: dict[str, RoutePolicy] = {
 
     # ── knowledge bases (who may read which documents) ──────────────────────
     f"GET {V1}/knowledge-bases": _tenant("documents.read"),
+    f"GET {V1}/knowledge-bases/reach": _tenant("knowledge_bases.manage"),
     f"POST {V1}/knowledge-bases": _tenant("knowledge_bases.manage"),
     f"PATCH {V1}/knowledge-bases/{{knowledge_base_id}}": _tenant("knowledge_bases.manage"),
     f"DELETE {V1}/knowledge-bases/{{knowledge_base_id}}": _tenant("knowledge_bases.manage"),
@@ -145,6 +146,7 @@ ROUTE_POLICIES: dict[str, RoutePolicy] = {
     f"DELETE {V1}/knowledge-groups/{{group_id}}": _tenant("knowledge_bases.manage"),
     f"PUT {V1}/knowledge-groups/{{group_id}}/members": _tenant("knowledge_bases.manage"),
     f"PUT {V1}/documents/{{document_id}}/knowledge-base": _tenant("knowledge_bases.manage"),
+    f"POST {V1}/documents/knowledge-base/move": _tenant("knowledge_bases.manage"),
 
     # ── documents ───────────────────────────────────────────────────────────
     f"POST {V1}/documents/upload": _tenant("documents.write"),

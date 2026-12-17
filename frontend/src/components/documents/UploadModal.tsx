@@ -1,7 +1,8 @@
 import { useCallback, useRef, useState, type DragEvent } from 'react';
 import { AlertCircle, CheckCircle2, File as FileIcon, Upload, X } from 'lucide-react';
 import api, { errorMessage } from '../../services/api';
-import { Button, Combobox, Field, IconButton, Input, Modal, Notice, cn } from '../../ui';
+import type { KnowledgeBase } from '../../services/knowledge';
+import { Button, Combobox, Field, IconButton, Input, Modal, Notice, Select, cn } from '../../ui';
 
 /** Mirrors the backend defaults (ALLOWED_EXTENSIONS, MAX_UPLOAD_SIZE_MB, 20 per batch). */
 const ALLOWED_EXTENSIONS = ['.pdf', '.docx', '.doc', '.pptx', '.xlsx', '.xls', '.csv', '.md', '.markdown', '.html', '.htm', '.txt'];
@@ -37,15 +38,23 @@ export default function UploadModal({
   onClose,
   onSuccess,
   knownTypes = [],
+  bases = [],
+  defaultBaseId,
 }: {
   onClose: () => void;
   onSuccess: () => void;
   /** Document types already in use, offered as suggestions. */
   knownTypes?: string[];
+  /** The organization's knowledge bases; a picker shows once there is more than one. */
+  bases?: KnowledgeBase[];
+  /** Preselected base (for example the one the list is filtered to); otherwise General. */
+  defaultBaseId?: string;
 }) {
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [docType, setDocType] = useState('');
   const [department, setDepartment] = useState('');
+  const general = bases.find((b) => b.is_default);
+  const [baseId, setBaseId] = useState(() => bases.find((b) => b.id === defaultBaseId)?.id ?? general?.id ?? '');
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [results, setResults] = useState<UploadResult[] | null>(null);
@@ -84,9 +93,11 @@ export default function UploadModal({
       const raw = valid.map((e) => e.file);
       const type = docType.trim().toLowerCase();
       const dept = department.trim() || undefined;
+      // No base chosen (a single-base organization): the server uses General.
+      const into = bases.length > 1 && baseId ? baseId : undefined;
       const response = raw.length === 1
-        ? { results: [await api.uploadDocument(raw[0], type, dept, setProgress)] }
-        : await api.uploadDocuments(raw, type, dept, setProgress);
+        ? { results: [await api.uploadDocument(raw[0], type, dept, setProgress, into)] }
+        : await api.uploadDocuments(raw, type, dept, setProgress, into);
       const list: UploadResult[] = response.results ?? [];
       setResults(list);
       setFiles([]);
@@ -205,6 +216,14 @@ export default function UploadModal({
                     : `${valid.length} ready${files.length > valid.length ? ` · ${files.length - valid.length} will be skipped` : ''}`}
                 </p>
               </div>
+            )}
+
+            {bases.length > 1 && (
+              <Field label="Knowledge base" hint="Decides who can ask about these documents. You can move them later.">
+                <Select value={baseId} onChange={(e) => setBaseId(e.target.value)} disabled={uploading}>
+                  {bases.map((b) => <option key={b.id} value={b.id}>{b.open_to_organization ? `${b.name} · everyone` : b.name}</option>)}
+                </Select>
+              </Field>
             )}
 
             <div className="grid gap-4 sm:grid-cols-2">

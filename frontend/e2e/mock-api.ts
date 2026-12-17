@@ -10,6 +10,7 @@ import {
   MEMBER_PERMISSIONS, ORG_ID, ORGANIZATIONS, OTHER_ORG_ID, SOURCES, SUPPORT_PERMISSIONS, USAGE, USERS, customization, GROUNDED,
 } from './fixtures';
 import { evaluationState, handleEvaluation, type EvalMockState } from './mock-evaluation';
+import { WITHHELD_ANSWER, handleKnowledge, knowledgeState, seededBaseOf, type KnowledgeMockState } from './mock-knowledge';
 import { SUPPORT_TOKEN, handlePlatform, handleSupportAccess, platformPermissions, platformState, type PlatformMockState } from './mock-platform';
 
 export interface MockOptions {
@@ -40,6 +41,10 @@ export interface MockOptions {
   membershipEnded?: boolean;
   /** GET /auth/invitations/:token describes an invitation to the signed-in person's existing account. */
   invitationToExistingAccount?: boolean;
+  /** Start with Finance and Board knowledge bases and a Credit team group (default: General only). */
+  knowledgeBases?: boolean;
+  /** The opened conversation's answer drew on a base the person can no longer read. */
+  withheldAnswer?: boolean;
 }
 
 const ENDED = { code: 'membership_ended', message: 'Your access to Acme Lending was deactivated' };
@@ -59,7 +64,8 @@ export interface MockState {
   savedThemes: unknown[];
   customization: ReturnType<typeof customization>;
   conversations: typeof CONVERSATIONS;
-  documents: typeof DOCUMENTS;
+  documents: (typeof DOCUMENTS[number] & { knowledge_base_id: string })[];
+  knowledge: KnowledgeMockState;
   evaluation: EvalMockState;
   platform: PlatformMockState;
   /** The organization the session acts in (staff: null). */
@@ -91,7 +97,8 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     savedThemes: [],
     customization: customization(options.theme),
     conversations: options.empty ? [] : structuredClone(CONVERSATIONS),
-    documents: options.empty ? [] : structuredClone(DOCUMENTS),
+    documents: options.empty ? [] : structuredClone(DOCUMENTS).map((d) => ({ ...d, knowledge_base_id: seededBaseOf(d.id, Boolean(options.knowledgeBases)) })),
+    knowledge: knowledgeState(options.knowledgeBases),
     evaluation: evaluationState(options.evaluationEmpty),
     platform: platformState(USERS.platform.id, platformRoles),
     acting: options.role === 'platform' ? null : ORG_ID,
@@ -264,7 +271,10 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     let match = /^\/chat\/conversations\/([^/]+)$/.exec(path);
     if (match && method === 'GET') {
       const conv = state.conversations.find((c) => c.id === match![1]) ?? state.conversations[0];
-      return json(route, { ...conv, user_id: user.id, metadata: {}, context: {}, messages: options.role === 'member'
+      return json(route, { ...conv, user_id: user.id, metadata: {}, context: {}, messages: options.withheldAnswer
+        // Like the server: the answer's text is replaced and its sources dropped.
+        ? MESSAGES.map((m) => (m.role === 'assistant' ? { ...m, content: WITHHELD_ANSWER, metadata: { withheld: true } } : m))
+        : options.role === 'member'
         ? MESSAGES.map((m) => (m.role === 'assistant'
           ? { ...m, content: stripCitations(m.content), metadata: { confidence: m.metadata.confidence, grounding: memberGrounding(m.metadata.grounding), finish_reason: 'stop' } }
           : m))
@@ -317,6 +327,14 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     if ((path.startsWith('/documents') || path.startsWith('/search')) && options.role === 'member') {
       return json(route, { detail: 'Not enough permissions. Admin access required.' }, 403);
     }
+    // Like the server: listing bases needs documents.read; everything else, knowledge_bases.manage.
+    if (path.startsWith('/knowledge-')
+      && !(user as { permissions: string[] }).permissions.includes(key === 'GET /knowledge-bases' ? 'documents.read' : 'knowledge_bases.manage')) {
+      return json(route, { detail: 'You do not have permission to do that' }, 403);
+    }
+    const knowledge = handleKnowledge(route, method, path, url, body, state.knowledge, () => state.documents,
+      (doc) => { state.documents = [doc as MockState['documents'][number], ...state.documents]; });
+    if (knowledge) return knowledge;
     if (key === 'GET /documents') return json(route, { total: state.documents.length, documents: state.documents });
     match = /^\/documents\/([^/]+)\/(info|chunks|edit-stats|preview\/text)$/.exec(path);
     if (match && method === 'GET') {

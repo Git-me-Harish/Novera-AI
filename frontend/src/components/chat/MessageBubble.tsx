@@ -1,7 +1,7 @@
 import { memo, useCallback, useMemo, useRef, useState, type AnchorHTMLAttributes } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { AlertTriangle, Check, ChevronDown, ChevronUp, Copy, Info, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, ChevronUp, Copy, Info, Lock, ShieldCheck } from 'lucide-react';
 import type { ChatMessage, Grounding, Source } from '../../services/api';
 import { IconButton, cn } from '../../ui';
 import { CITE_PREFIX, citedNumbers, linkCitations } from './citations';
@@ -217,8 +217,22 @@ function AssistantMessage({ message }: { message: ChatMessage }) {
   );
 }
 
+/** An earlier answer from documents this person can no longer read: the server sent only a notice. */
+function WithheldAnswer({ content }: { content: string }) {
+  return (
+    <article className="animate-rise-in" aria-label="Answer hidden">
+      <p className="flex items-start gap-2.5 rounded-md bg-surface px-4 py-3 text-body text-ink-muted">
+        <Lock className="mt-1 h-4 w-4 shrink-0" aria-hidden />
+        <span>{content}</span>
+      </p>
+    </article>
+  );
+}
+
 function MessageBubble({ message }: { message: ChatMessage }) {
-  return message.role === 'user' ? <UserMessage content={message.content} /> : <AssistantMessage message={message} />;
+  if (message.role === 'user') return <UserMessage content={message.content} />;
+  if (message.metadata?.withheld) return <WithheldAnswer content={message.content} />;
+  return <AssistantMessage message={message} />;
 }
 
 export default memo(MessageBubble);

@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies.auth import get_current_admin_user
 from app.api.dependencies.authorization import tenant_of
+from app.core.permissions import permissions_for
 from app.core.principal import Principal
 from app.db.session import get_db
 from app.models.document import Document
@@ -83,6 +84,14 @@ class UserIds(BaseModel):
 
 
 class DocumentMove(BaseModel):
+    knowledge_base_id: UUID
+
+
+MAX_MOVE = 200
+
+
+class DocumentsMove(BaseModel):
+    document_ids: list[UUID] = Field(min_length=1, max_length=MAX_MOVE)
     knowledge_base_id: UUID
 
 
@@ -433,6 +442,57 @@ async def set_knowledge_group_members(
     return await _group_view(db, group)
 
 
+# ── who reaches what ─────────────────────────────────────────────────────────
+
+@router.get("/knowledge-bases/reach")
+async def knowledge_reach(
+    db: AsyncSession = Depends(get_db),
+    user: Principal = Depends(get_current_admin_user),
+):
+    """Each member's groups and the bases they reach, by the rule search enforces.
+
+    Roles that read documents (owners, administrators) reach every base; the
+    rest reach the open bases and the bases granted to their groups.
+    """
+    org = tenant_of(user)
+    await general_base(db, org)
+    await db.commit()
+    members = (await db.execute(
+        select(OrganizationMembership.user_id, OrganizationMembership.role)
+        .where(OrganizationMembership.organization_id == org)
+    )).all()
+    open_bases = sorted((await db.execute(
+        select(KnowledgeBase.id).where(KnowledgeBase.organization_id == org,
+                                       KnowledgeBase.open_to_organization.is_(True))
+    )).scalars().all(), key=str)
+    groups_of: dict[UUID, list[UUID]] = {}
+    for user_id, group_id in (await db.execute(
+        select(GroupMember.user_id, GroupMember.group_id).where(GroupMember.organization_id == org)
+    )).all():
+        groups_of.setdefault(user_id, []).append(group_id)
+    bases_of_group: dict[UUID, list[UUID]] = {}
+    for base_id, group_id in (await db.execute(
+        select(KnowledgeBaseGrant.knowledge_base_id, KnowledgeBaseGrant.group_id)
+        .where(KnowledgeBaseGrant.organization_id == org)
+    )).all():
+        bases_of_group.setdefault(group_id, []).append(base_id)
+
+    items = []
+    for user_id, role in members:
+        groups = sorted(groups_of.get(user_id, []), key=str)
+        every = "documents.read" in permissions_for(role)
+        reached = set(open_bases)
+        for group_id in groups:
+            reached.update(bases_of_group.get(group_id, []))
+        items.append({
+            "user_id": str(user_id),
+            "group_ids": [str(g) for g in groups],
+            "all_bases": every,
+            "knowledge_base_ids": None if every else sorted(str(b) for b in reached),
+        })
+    return {"items": items}
+
+
 # ── documents ────────────────────────────────────────────────────────────────
 
 @router.put("/documents/{document_id}/knowledge-base")
@@ -460,3 +520,39 @@ async def move_document(
                      request=request)
         await db.commit()
     return {"document_id": str(document.id), "knowledge_base_id": str(target.id)}
+
+
+@router.post("/documents/knowledge-base/move")
+async def move_documents(
+    body: DocumentsMove,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: Principal = Depends(get_current_admin_user),
+):
+    """Move several documents to one base; all of them or none.
+
+    Any id that is not a document of the organization refuses the whole
+    request (404), so a mixed list never half-applies.
+    """
+    org = tenant_of(user)
+    wanted = list(dict.fromkeys(body.document_ids))
+    documents = (await db.execute(
+        select(Document).where(Document.organization_id == org, Document.id.in_(wanted))
+    )).scalars().all()
+    if len(documents) != len(wanted):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Document not found")
+    target = await _base(db, org, body.knowledge_base_id)
+    moved = 0
+    for document in documents:
+        if document.knowledge_base_id == target.id:
+            continue
+        audit.record(db, Action.DOCUMENT_MOVED, actor=user, target_type="document", target_id=document.id,
+                     details={"filename": document.filename,
+                              "from_knowledge_base_id": str(document.knowledge_base_id),
+                              "to_knowledge_base_id": str(target.id)},
+                     request=request)
+        document.knowledge_base_id = target.id
+        moved += 1
+    if moved:
+        await db.commit()
+    return {"moved": moved, "knowledge_base_id": str(target.id)}

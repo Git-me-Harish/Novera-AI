@@ -284,6 +284,13 @@ are readable by the groups they are granted to, or by everyone if marked open.
 - A base that still holds documents cannot be deleted. Move or delete its
   documents first. Changes are recorded in the audit log (`knowledge_base.*`,
   `knowledge_group.*`, `document.moved`).
+- Administrators manage this under **Administration → Knowledge access**
+  (a Bases tab and a Groups tab). The Documents page filters by base, asks
+  for a base on upload and moves documents, alone or up to 200 at a time
+  (all or none; one audit entry per document). The Members page shows each
+  person's groups and the bases they can read. The Documents and Members
+  pages look as before while General is the only base (and, for Members,
+  there are no groups).
 
 Migration `20261215_knowledge_bases` creates a General base for every
 organization and puts every existing document in it. Nothing changes for

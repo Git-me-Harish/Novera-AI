@@ -377,3 +377,47 @@ async def test_the_base_list_shows_counts_without_other_organizations(world, htt
     restricted = next(i for i in items if i["id"] == str(world.acme.restricted_base.id))
     assert restricted["document_count"] == 1 and restricted["group_ids"] == [str(world.acme.group.id)]
     assert not canary.leaked(listed.text, world.birch)
+
+
+async def test_reach_follows_the_rule_search_enforces(world, http):
+    acme = world.acme
+    owner = bearer(acme.owner)
+    reach = {i["user_id"]: i for i in (await http.get(f"{API}/knowledge-bases/reach", headers=owner)).json()["items"]}
+    assert reach[str(acme.owner.id)]["all_bases"] and reach[str(acme.owner.id)]["knowledge_base_ids"] is None
+    member = reach[str(acme.member.id)]
+    assert not member["all_bases"] and member["group_ids"] == [str(acme.group.id)]
+    assert set(member["knowledge_base_ids"]) == {str(b) for b in (await _scope(acme, "member")).base_ids}
+
+    await _leave_group(acme)
+    reach = {i["user_id"]: i for i in (await http.get(f"{API}/knowledge-bases/reach", headers=owner)).json()["items"]}
+    assert reach[str(acme.member.id)]["knowledge_base_ids"] == [str(acme.base.id)]
+    assert set(reach) == {str(acme.owner.id), str(acme.member.id)}, "only this organization's people"
+    assert (await http.get(f"{API}/knowledge-bases/reach", headers=bearer(acme.member))).status_code == 403
+
+
+async def test_moving_several_documents_is_all_or_nothing(world, http):
+    acme, birch, secret = world.acme, world.birch, world.secret
+    owner = bearer(acme.owner)
+    url = f"{API}/documents/knowledge-base/move"
+    birch_before, acme_before = await canary.snapshot(birch.org.id), await canary.snapshot(acme.org.id)
+
+    mixed = await http.post(url, headers=owner, json={
+        "document_ids": [str(acme.document.id), str(birch.document.id)], "knowledge_base_id": str(acme.base.id)})
+    assert mixed.status_code == 404 and not canary.leaked(mixed.text, birch)
+    foreign_base = await http.post(url, headers=owner, json={
+        "document_ids": [str(acme.document.id)], "knowledge_base_id": str(birch.base.id)})
+    assert foreign_base.status_code == 404
+    assert await canary.snapshot(birch.org.id) == birch_before
+    assert await canary.snapshot(acme.org.id) == acme_before, "a refused move changes nothing"
+
+    moved = await http.post(url, headers=owner, json={
+        "document_ids": [str(acme.document.id), str(secret.document.id)],
+        "knowledge_base_id": str(acme.restricted_base.id)})
+    assert moved.json() == {"moved": 1, "knowledge_base_id": str(acme.restricted_base.id)}
+    async with system_session("test: where the documents are") as db:
+        bases = set((await db.execute(select(Document.knowledge_base_id).where(
+            Document.id.in_([acme.document.id, secret.document.id])))).scalars().all())
+        moves = (await db.execute(select(AuditEvent).where(
+            AuditEvent.organization_id == acme.org.id, AuditEvent.action == "document.moved"))).scalars().all()
+    assert bases == {acme.restricted_base.id}
+    assert [m.target_id for m in moves] == [str(acme.document.id)], "one audit entry per document actually moved"
