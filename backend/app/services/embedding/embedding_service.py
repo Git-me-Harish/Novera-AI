@@ -125,9 +125,13 @@ class EmbeddingService:
 
     # ── Public API ────────────────────────────────────────────────────────────
 
-    async def embed_query(self, query: str) -> list[float]:
-        """Embed a search query, with a Redis cache keyed by model identity."""
-        cache_key = self._query_cache_key(query)
+    async def embed_query(self, query: str, *, organization_id: Any) -> list[float]:
+        """Embed a search query, with a Redis cache kept per organization.
+
+        The key carries the organization, so one tenant's cache hits can
+        never reveal what another tenant asked.
+        """
+        cache_key = self._query_cache_key(query, organization_id)
         try:
             from app.core.redis_manager import redis_manager
 
@@ -148,11 +152,13 @@ class EmbeddingService:
             logger.debug(f"Query embedding cache write skipped: {type(exc).__name__}")
         return embedding
 
-    def _query_cache_key(self, query: str) -> str:
+    def _query_cache_key(self, query: str, organization_id: Any) -> str:
+        if not organization_id:
+            raise ValueError("A query embedding is always cached for one organization")
         normalized = " ".join((query or "").split()).casefold()
         query_hash = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
         return (
-            "embedding_cache:query:"
+            f"embedding_cache:query:{organization_id}:"
             f"{self.provider}:{self.model_name}:{self.dimensions}:{query_hash}"
         )
 

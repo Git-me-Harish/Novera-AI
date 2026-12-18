@@ -459,7 +459,6 @@ def test_every_known_oracle_is_a_registered_finding():
         assert key in SWEPT and finding in rp.FINDINGS
 
 
-@pytest.mark.xfail(strict=True, reason="F12: the detailed health check is public")
 async def test_detailed_health_is_not_public(world, http):
     response = await http.get(f"{rp.V1}/health/detailed")
     assert response.status_code in {401, 403, 404}

@@ -222,7 +222,7 @@ async def _probe_spec(body: ProbeInput, org: Organization) -> ModelSpec:
         if stored and stored.chat and stored.chat.provider == info.id:
             api_key = registry.decrypt_secret(stored.chat.api_key_encrypted)
         api_key = api_key or settings.credential_for(info.id)
-    return ModelSpec(info.id, body.model or "", api_key, base_url)
+    return ModelSpec(info.id, body.model or "", api_key, base_url, untrusted_endpoint=True)
 
 
 def _probe_error(exc: ProviderError) -> dict:

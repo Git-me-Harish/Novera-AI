@@ -206,7 +206,7 @@ async def test_hybrid_survives_embedding_outage_with_keyword_results(corpus, mon
     from tests.direct_db import direct_session
     from app.services.retrieval.hybrid_search import hybrid_search_service
 
-    async def down(_query):
+    async def down(_query, **_):
         raise RuntimeError("provider down")
 
     monkeypatch.setattr(embedding_service, "embed_query", down)

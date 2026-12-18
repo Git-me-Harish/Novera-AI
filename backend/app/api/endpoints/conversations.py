@@ -158,7 +158,7 @@ async def bulk_delete(
         db, organization_id=_tenant(user), user_id=user.id, conversation_ids=body.ids
     )
     for conversation_id in body.ids:
-        await context_manager.delete_context(str(conversation_id))
+        await context_manager.delete_context(str(conversation_id), organization_id=_tenant(user))
     logger.info(f"User {user.id} deleted {deleted} conversations")
     return {"deleted": deleted, "retention_days": settings.conversation_delete_retention_days}
 
@@ -218,7 +218,7 @@ async def delete_conversation(
     await conversation_store.soft_delete(
         db, organization_id=_tenant(user), user_id=user.id, conversation_ids=[conversation_id]
     )
-    await context_manager.delete_context(str(conversation_id))
+    await context_manager.delete_context(str(conversation_id), organization_id=_tenant(user))
     conversation = await _owned(db, conversation_id, user, include_deleted=True)
     return {
         "message": "Conversation deleted",

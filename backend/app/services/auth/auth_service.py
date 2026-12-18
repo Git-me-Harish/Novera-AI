@@ -130,7 +130,7 @@ class AuthService:
                 db=db
             )
             
-            logger.info(f"New user registered: {user.email} (org: {organization_id})")
+            logger.info(f"New user registered: {user.id} (org: {organization_id})")
             
             return True, user, None
             
@@ -184,7 +184,7 @@ class AuthService:
         user.last_login = datetime.now(timezone.utc)
         await db.commit()
         
-        logger.info(f"User authenticated: {user.email}")
+        logger.info(f"User authenticated: {user.id}")
         
         return True, user, None
     
@@ -366,7 +366,7 @@ class AuthService:
             await db.commit()
             await db.refresh(user)
             
-            logger.info(f"Profile updated for user {user.email}")
+            logger.info(f"Profile updated for user {user.id}")
             
             return True, user, None
             
@@ -454,7 +454,7 @@ class AuthService:
         user = result.scalar_one_or_none()
 
         if not user:
-            logger.warning(f"Password reset requested for non-existent email: {email}")
+            logger.warning("Password reset requested for an address with no account")
             return True, None
 
         if not user.is_active:
@@ -484,10 +484,10 @@ class AuthService:
             )
 
             if not email_sent:
-                logger.error(f"Failed to send password reset email to {user.email}")
+                logger.error(f"Failed to send password reset email to user {user.id}")
                 return False, "Failed to send reset email. Please try again."
 
-            logger.info(f"Password reset email sent to {user.email}")
+            logger.info(f"Password reset email sent to user {user.id}")
             return True, None
 
         except Exception as e:
@@ -642,15 +642,15 @@ class AuthService:
             )
 
             if not email_sent:
-                logger.error(f"Failed to send verification email to {email}")
+                logger.error("Failed to send a verification email")
                 return False, "Failed to send verification email. Please try again."
 
-            logger.info(f"Verification email sent to {email}")
+            logger.info("Verification email sent")
             return True, None
 
         except Exception as e:
             await db.rollback()
-            logger.error(f"Send verification email failed: {str(e)}")
+            logger.error(f"Send verification email failed: {type(e).__name__}")
             return False, "Failed to send verification email"
 
     async def verify_email(
@@ -707,7 +707,7 @@ class AuthService:
 
             await db.commit()
 
-            logger.info(f"Email verified for user {user.email}")
+            logger.info(f"Email verified for user {user.id}")
             return True, None
 
         except Exception as e:

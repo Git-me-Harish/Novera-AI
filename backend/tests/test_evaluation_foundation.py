@@ -181,7 +181,7 @@ async def test_embedding_provider_failure_fails_closed_without_local_fallback(mo
     monkeypatch.setattr(registry, "embedding_client", lambda: FailingClient())
     service = EmbeddingService()
     with pytest.raises(RuntimeError, match="mixing embedding spaces"):
-        await service.embed_query("confidential query")
+        await service.embed_query("confidential query", organization_id="org-a")
     assert service.use_local_fallback is False
 
 

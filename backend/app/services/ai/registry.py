@@ -151,11 +151,18 @@ class ChatChain:
     """Ordered chat clients plus the generation parameters to use with them."""
 
     def __init__(self, clients: list[ChatClient], temperature: float, max_tokens: int,
-                 source: str) -> None:
+                 source: str, organization_id: UUID | str | None = None) -> None:
         self.clients = clients
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.source = source  # "tenant" or "platform", for traces
+        # Whose request this chain serves. Cached completions are kept per
+        # organization; a chain without one never reads or writes the cache.
+        self.organization_id = str(organization_id) if organization_id else None
+
+    def for_organization(self, organization_id: UUID | str | None) -> "ChatChain":
+        return ChatChain(self.clients, self.temperature, self.max_tokens, self.source,
+                         organization_id)
 
     @property
     def primary(self) -> ChatClient:
@@ -203,14 +210,16 @@ def _platform_clients() -> list[ChatClient]:
     return [build_chat_client(spec) for spec in specs]
 
 
-def build_chain(tenant: Optional[TenantAISettings]) -> ChatChain:
+def build_chain(tenant: Optional[TenantAISettings],
+                organization_id: UUID | str | None = None) -> ChatChain:
     clients: list[ChatClient] = []
     source = "platform"
     if tenant and tenant.chat:
         chat = tenant.chat
         api_key = decrypt_secret(chat.api_key_encrypted) or settings.credential_for(chat.provider)
         clients.append(build_chat_client(ModelSpec(
-            chat.provider, chat.model, api_key, chat.base_url, tuple(sorted(chat.options.items()))
+            chat.provider, chat.model, api_key, chat.base_url, tuple(sorted(chat.options.items())),
+            untrusted_endpoint=True,
         )))
         source = "tenant"
     if not clients or (tenant and tenant.allow_platform_fallback):
@@ -227,26 +236,27 @@ def build_chain(tenant: Optional[TenantAISettings]) -> ChatChain:
         max_tokens=tenant.max_response_tokens if tenant and tenant.max_response_tokens
         else settings.max_response_tokens,
         source=source,
+        organization_id=organization_id,
     )
 
 
 async def chat_chain_for(db=None, organization_id: UUID | str | None = None) -> ChatChain:
-    return build_chain(await load_tenant_settings(db, organization_id))
+    return build_chain(await load_tenant_settings(db, organization_id), organization_id)
 
 
-def platform_chain() -> ChatChain:
-    return build_chain(None)
+def platform_chain(organization_id: UUID | str | None = None) -> ChatChain:
+    return build_chain(None, organization_id)
 
 
-def utility_chain() -> ChatChain:
+def utility_chain(organization_id: UUID | str | None = None) -> ChatChain:
     """Cheaper model for titles and suggestions; falls back to the main chain."""
     if settings.llm_utility_model and settings.llm_provider:
         spec = ModelSpec(settings.llm_provider, settings.llm_utility_model,
                          settings.llm_api_key, settings.llm_base_url)
         chain = platform_chain()
         return ChatChain([build_chat_client(spec), *chain.clients], chain.temperature,
-                         chain.max_tokens, "platform")
-    return platform_chain()
+                         chain.max_tokens, "platform", organization_id)
+    return platform_chain(organization_id)
 
 
 _embedding_client: Optional[EmbeddingClient] = None

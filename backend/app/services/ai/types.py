@@ -57,6 +57,9 @@ class ModelSpec:
     api_key: Optional[str] = None
     base_url: Optional[str] = None
     extra: tuple[tuple[str, Any], ...] = ()
+    # Set for models an organization configured itself: their endpoint is
+    # re-checked and pinned on every call (see endpoint_policy.pin).
+    untrusted_endpoint: bool = False
 
     @property
     def label(self) -> str:

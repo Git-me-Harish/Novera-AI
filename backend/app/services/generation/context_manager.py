@@ -39,6 +39,7 @@ class ConversationContext:
 
     def __init__(self, conversation_id: str, data: Optional[dict] = None) -> None:
         self.conversation_id = conversation_id
+        self.organization_id: Optional[str] = None  # set by the manager, never stored
         d = data or {}
 
         self.created_at: str = d.get("created_at", datetime.utcnow().isoformat())
@@ -207,18 +208,24 @@ class ContextManager:
     """
 
     @staticmethod
-    def _key(conversation_id: str) -> str:
-        return f"{_PREFIX}{conversation_id}"
+    def _key(organization_id: Any, conversation_id: str) -> str:
+        # Prefixed with the organization so a tenant's keys can be found and
+        # removed with it, and an id from another tenant can never match.
+        if not organization_id:
+            raise ValueError("Conversation context always belongs to one organization")
+        return f"{_PREFIX}{organization_id}:{conversation_id}"
 
     async def get_or_create_context(
-        self, conversation_id: str
+        self, conversation_id: str, *, organization_id: Any
     ) -> ConversationContext:
-        raw = await redis_manager.get_json(self._key(conversation_id))
+        raw = await redis_manager.get_json(self._key(organization_id, conversation_id))
         if raw:
-            return ConversationContext(conversation_id, raw)
-
-        ctx = ConversationContext(conversation_id)
-        await self._save(ctx)
+            ctx = ConversationContext(conversation_id, raw)
+        else:
+            ctx = ConversationContext(conversation_id)
+        ctx.organization_id = str(organization_id)
+        if not raw:
+            await self._save(ctx)
         return ctx
 
     async def save_context(self, ctx: ConversationContext) -> None:
@@ -226,11 +233,11 @@ class ContextManager:
 
     async def _save(self, ctx: ConversationContext) -> None:
         await redis_manager.set_json(
-            self._key(ctx.conversation_id), ctx.to_dict(), ttl=_CTX_TTL
+            self._key(ctx.organization_id, ctx.conversation_id), ctx.to_dict(), ttl=_CTX_TTL
         )
 
-    async def delete_context(self, conversation_id: str) -> None:
-        await redis_manager.delete(self._key(conversation_id))
+    async def delete_context(self, conversation_id: str, *, organization_id: Any) -> None:
+        await redis_manager.delete(self._key(organization_id, conversation_id))
 
 
 # Singleton

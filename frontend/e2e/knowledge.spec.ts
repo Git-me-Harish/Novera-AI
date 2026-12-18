@@ -110,8 +110,18 @@ test('documents can be filtered by base and several moved together', async ({ pa
 test('one document moves from its own menu', async ({ page }) => {
   const state = await mockApi(page, { knowledgeBases: true });
   await page.goto('/documents');
-  await page.getByRole('button', { name: 'Actions for Signed Board Minutes.pdf' }).click();
-  await page.getByRole('menuitem', { name: 'Move to…' }).click();
+  // "Move to…" exists once the bases have loaded; the row's base label shows when they have.
+  await expect(page.getByText('Knowledge base: Board').first()).toBeVisible();
+  // The row sits at the bottom of short screens. Menus close when the page
+  // scrolls, so bring it into view first and reopen if a late scroll closed it.
+  const actions = page.getByRole('button', { name: 'Actions for Signed Board Minutes.pdf' });
+  await actions.scrollIntoViewIfNeeded();
+  const move = page.getByRole('menuitem', { name: 'Move to…' });
+  await expect(async () => {
+    if (!(await move.isVisible())) await actions.click();
+    await expect(move).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
+  await move.click();
   const dialog = page.getByRole('dialog', { name: /Move “Signed Board Minutes.pdf”/ });
   await choose(page, 'Knowledge base', 'General', dialog);
   await expect(dialog.getByText(/Can read it there: Everyone in the organization\./)).toBeVisible();

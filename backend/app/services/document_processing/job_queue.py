@@ -38,13 +38,19 @@ class DocumentJobQueue:
                 raise
         return client
 
-    async def enqueue(self, document_id: UUID, operation: str = "process") -> str:
+    async def enqueue(self, document_id: UUID, *, organization_id: UUID,
+                      operation: str = "process") -> str:
+        """Queue a document job. The job names its organization; the worker
+        checks it against the document's row before doing any work."""
         if operation not in {"process", "reprocess"}:
             raise ValueError(f"Unsupported document operation: {operation}")
+        if not organization_id:
+            raise ValueError("A document job always names its organization")
         client = await self._client_and_group()
         message_id = await client.xadd(
             STREAM_KEY,
-            {"document_id": str(document_id), "operation": operation, "attempt": "0"},
+            {"document_id": str(document_id), "organization_id": str(organization_id),
+             "operation": operation, "attempt": "0"},
             maxlen=100_000,
             approximate=True,
         )

@@ -1,11 +1,14 @@
 """Shared HTTP transport with uniform provider error classification."""
 from __future__ import annotations
 
+import asyncio
 import re
+from collections import OrderedDict
 from typing import Any, Optional
 
 import httpx
 
+from . import endpoint_policy
 from .types import ProviderError
 
 _client: Optional[httpx.AsyncClient] = None
@@ -21,11 +24,55 @@ def client() -> httpx.AsyncClient:
     return _client
 
 
+# Tenant endpoints: one small pool per host name. A pooled connection was
+# verified for the name it was opened with, so it is never reused for a
+# different name that happens to share the address.
+_MAX_PINNED_HOSTS = 64
+_pinned_clients: "OrderedDict[str, httpx.AsyncClient]" = OrderedDict()
+
+
+def _pinned_client(hostname: str) -> httpx.AsyncClient:
+    existing = _pinned_clients.get(hostname)
+    if existing is not None and not existing.is_closed:
+        _pinned_clients.move_to_end(hostname)
+        return existing
+    created = httpx.AsyncClient(limits=httpx.Limits(max_connections=10, max_keepalive_connections=2),
+                                follow_redirects=False)
+    _pinned_clients[hostname] = created
+    while len(_pinned_clients) > _MAX_PINNED_HOSTS:
+        _, evicted = _pinned_clients.popitem(last=False)
+        asyncio.get_running_loop().create_task(evicted.aclose())
+    return created
+
+
 async def aclose() -> None:
     global _client
     if _client is not None and not _client.is_closed:
         await _client.aclose()
     _client = None
+    while _pinned_clients:
+        _, pinned = _pinned_clients.popitem()
+        await pinned.aclose()
+
+
+async def _send(provider: str, method: str, url: str, *, headers: dict[str, str],
+                timeout: float, guard: bool, json: Optional[dict[str, Any]] = None) -> httpx.Response:
+    """Send one request. ``guard`` marks a tenant-supplied endpoint: it is
+    resolved and checked now, and the connection goes to the checked address."""
+    if not guard:
+        return await client().request(method, url, json=json, headers=headers, timeout=timeout)
+    try:
+        target = await endpoint_policy.pin(url)
+    except endpoint_policy.EndpointNotAllowed as exc:
+        raise ProviderError(f"{provider} endpoint refused: {exc}", provider=provider,
+                            retryable=False) from exc
+    if target.sni_hostname is None:
+        return await client().request(method, target.url, json=json, headers=headers,
+                                      timeout=timeout, follow_redirects=False)
+    return await _pinned_client(target.sni_hostname).request(
+        method, target.url, json=json, headers={**headers, "Host": target.host}, timeout=timeout,
+        extensions={"sni_hostname": target.sni_hostname},
+    )
 
 
 def _retry_after(response: httpx.Response) -> Optional[float]:
@@ -111,9 +158,11 @@ async def post_json(
     json: dict[str, Any],
     headers: dict[str, str],
     timeout: float,
+    guard: bool = False,
 ) -> dict[str, Any]:
     try:
-        response = await client().post(url, json=json, headers=headers, timeout=timeout)
+        response = await _send(provider, "POST", url, json=json, headers=headers,
+                               timeout=timeout, guard=guard)
     except httpx.TimeoutException as exc:
         raise ProviderError(f"{provider} timed out", provider=provider, retryable=True) from exc
     except httpx.TransportError as exc:
@@ -126,10 +175,10 @@ async def post_json(
 
 
 async def get_json(
-    provider: str, url: str, *, headers: dict[str, str], timeout: float
+    provider: str, url: str, *, headers: dict[str, str], timeout: float, guard: bool = False
 ) -> dict[str, Any]:
     try:
-        response = await client().get(url, headers=headers, timeout=timeout)
+        response = await _send(provider, "GET", url, headers=headers, timeout=timeout, guard=guard)
     except httpx.HTTPError as exc:
         raise ProviderError(
             f"{provider} request failed: {type(exc).__name__}", provider=provider, retryable=True
