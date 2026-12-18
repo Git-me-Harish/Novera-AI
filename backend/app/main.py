@@ -36,7 +36,7 @@ from app.api.dependencies.authorization import enforce_route_policy
 from app.api.endpoints import (
     health, documents, auth, chat, search,
     admin, document_editor, customization, platform, ai_settings,
-    conversations, tenant_admin, evaluation, support_access, knowledge_bases,
+    conversations, tenant_admin, evaluation, support_access, knowledge_bases, organization_data,
 )
 from app.middleware.rate_limit import RateLimitMiddleware
 from app.middleware.request_id import RequestIDMiddleware
@@ -84,8 +84,13 @@ async def lifespan(app: FastAPI):
             logger.warning(f"Embedding dimension check skipped: {e}")
 
         # 3. Upload directories
-        Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
-        Path(settings.upload_dir + "/branding").mkdir(parents=True, exist_ok=True)
+        from app.services import storage
+
+        storage.branding_root().mkdir(parents=True, exist_ok=True)
+        storage.exports_root().mkdir(parents=True, exist_ok=True)
+        stale = storage.prune_stale()
+        if stale:
+            logger.info(f"Removed {stale} half-finished upload or export file(s)")
 
         # 4. Pre-warm embedding service
         try:
@@ -198,6 +203,7 @@ for _router, _tag in [
     (support_access.router,  "Support Access"),
     (evaluation.router,      "Evaluation"),
     (knowledge_bases.router, "Knowledge Bases"),
+    (organization_data.router, "Organization Data"),
 ]:
     app.include_router(_router, prefix=_pfx, tags=[_tag])
 

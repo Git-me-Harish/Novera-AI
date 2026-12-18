@@ -44,7 +44,10 @@ class Organization(Base):
     users = relationship("User", back_populates="organization", foreign_keys="User.organization_id",
                          passive_deletes=True)
     documents = relationship("Document", back_populates="organization", cascade="all, delete-orphan")
-    customization = relationship("OrganizationCustomization", back_populates="organization", uselist=False)
+    # The database deletes the branding row with the organization (ON DELETE
+    # CASCADE); without passive_deletes the ORM would null its organization id.
+    customization = relationship("OrganizationCustomization", back_populates="organization", uselist=False,
+                                 passive_deletes=True)
     
     __table_args__ = (
         Index('idx_org_name_active', 'name', 'is_active'),

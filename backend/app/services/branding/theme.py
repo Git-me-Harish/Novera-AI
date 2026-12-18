@@ -123,7 +123,9 @@ class SignIn(BaseModel):
     def _own_asset(cls, value: Optional[str]) -> Optional[str]:
         # Only images uploaded to this server: an arbitrary URL would let a
         # theme load third-party content on every member's sign-in page.
-        if value and not re.match(r"^/uploads/branding/[A-Za-z0-9._-]+$", value):
+        from app.services.storage import BRANDING_URL
+
+        if value and not BRANDING_URL.match(value):
             raise ValueError("must be an image uploaded through the branding page")
         return value or None
 

@@ -170,6 +170,24 @@ class RedisManager:
             logger.warning(f"Redis KEYS error ({pattern}): {e}")
             return await self._fallback.keys(pattern)
 
+    async def matching(self, pattern: str) -> list[str]:
+        """Every key matching a prefix pattern (``prefix*``), found with SCAN, not KEYS."""
+        found = set(await self._fallback.keys(pattern))
+        if not self._use_fallback:
+            async for key in self._client.scan_iter(match=pattern, count=500):
+                found.add(key)
+        return sorted(found)
+
+    async def delete_matching(self, pattern: str) -> int:
+        """Delete every key matching a prefix pattern, here and in the fallback; returns how many."""
+        keys = await self.matching(pattern)
+        for key in await self._fallback.keys(pattern):
+            await self._fallback.delete(key)
+        if keys and not self._use_fallback:
+            for start in range(0, len(keys), 500):
+                await self._client.unlink(*keys[start:start + 500])
+        return len(keys)
+
     # ── JSON helpers ─────────────────────────────────────────────────────────
 
     async def get_json(self, key: str) -> Optional[Any]:

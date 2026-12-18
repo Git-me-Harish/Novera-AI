@@ -35,6 +35,8 @@ export interface MockOptions {
   transcript?: string | 'unavailable';
   /** Start with no answer keys. */
   evaluationEmpty?: boolean;
+  /** How many organization exports the server still allows today (default 5). */
+  exportsLeft?: number;
   /** The person also belongs to Riverside Credit (as a member), so the switcher shows. */
   twoOrganizations?: boolean;
   /** The organization the session acts in can no longer be used (from the start). */
@@ -78,6 +80,8 @@ export interface MockState {
   signedIn: boolean;
   /** How many times the app exchanged the session for an access token. */
   refreshes: number;
+  /** Organization exports the owner started. */
+  exports: number;
 }
 
 // A JWT-shaped token with a far-future expiry.
@@ -106,6 +110,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     joined: [],
     signedIn: !options.signedOut,
     refreshes: 0,
+    exports: 0,
   };
   // A signed-in browser: the app's (non-secret) hint that a session cookie exists.
   if (state.signedIn) await page.addInitScript(() => localStorage.setItem('novera:session', '1'));
@@ -393,6 +398,23 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     if (key === 'GET /organization/ai-settings') return json(route, AI_SETTINGS);
     if (key === 'POST /organization/ai-settings/models') {
       return json(route, { ok: true, models: ['claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2'] });
+    }
+
+    // ── the owner's copy of the organization's data ──
+    if (key === 'POST /organization/export') {
+      if (!view().permissions.includes('organization.export')) {
+        return json(route, { detail: 'You do not have permission to do that' }, 403);
+      }
+      if (state.exports >= (options.exportsLeft ?? 5)) {
+        return json(route, { detail: 'At most 5 exports a day; try again tomorrow' }, 429);
+      }
+      state.exports += 1;
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/zip',
+        headers: { 'content-disposition': 'attachment; filename="novera-export-acme-lending-2026-11-20.zip"' },
+        body: Buffer.from([0x50, 0x4b, 0x05, 0x06, ...new Array(18).fill(0)]),
+      });
     }
 
     state.unhandled.push(key);

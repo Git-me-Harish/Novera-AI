@@ -236,6 +236,7 @@ ROUTE_POLICIES: dict[str, RoutePolicy] = {
     f"POST {V1}/organization/support-access/{{grant_id}}/approve": _tenant("support.approve"),
     f"POST {V1}/organization/support-access/{{grant_id}}/deny": _tenant("support.approve"),
     f"POST {V1}/organization/support-access/{{grant_id}}/revoke": _tenant("support.approve"),
+    f"POST {V1}/organization/export": _tenant("organization.export"),
 
     # ── AI settings ─────────────────────────────────────────────────────────
     f"GET {V1}/ai/providers": _tenant("settings.ai.read"),
