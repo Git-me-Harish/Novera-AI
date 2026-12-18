@@ -9,7 +9,6 @@ over an existing account.
 from __future__ import annotations
 
 import asyncio
-import html
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from uuid import UUID
@@ -213,20 +212,13 @@ async def send_email(invitation: OrganizationInvitation, token: str, organizatio
         return False
     from app.services.email.email_service import email_service
 
-    link = invitation_url(token)
-    org = html.escape(organization_name)
-    inviter = html.escape(inviter_name)
-    body = (
-        f"<p>{inviter} invited you to join <strong>{org}</strong> on Novera.</p>"
-        f'<p><a href="{html.escape(link)}">Accept the invitation</a></p>'
-        f"<p>This link expires in {settings.invitation_expire_days} days and can be used once.</p>"
-    )
-    text = f"{inviter_name} invited you to join {organization_name} on Novera.\n\nAccept: {link}\n"
+    from app.services.email import templates
+
+    message = templates.invitation(organization=organization_name, inviter=inviter_name,
+                                   link=invitation_url(token), days=settings.invitation_expire_days)
     try:
         # smtplib blocks; never run it on the event loop.
-        return await asyncio.to_thread(
-            email_service.send_email, invitation.email, f"Join {organization_name} on Novera", body, text
-        )
+        return await asyncio.to_thread(email_service.send, invitation.email, message)
     except Exception as exc:
         logger.error(f"Invitation email failed: {type(exc).__name__}")
         return False

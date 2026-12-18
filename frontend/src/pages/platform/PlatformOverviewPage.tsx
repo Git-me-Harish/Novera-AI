@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import { errorMessage } from '../../services/api';
-import platformApi, { type PlatformOrganization, type PlatformTotals } from '../../services/platform';
+import platformApi, { type PlatformOrganization, type PlatformTotals, type UsageRanking } from '../../services/platform';
+import { PERIODS, usd, type Period } from '../../components/usage/Consumption';
 import { formatBytes } from '../../components/admin/QuotaMeter';
-import { Badge, Button, Card, Notice, PageHeader, SectionHeader, Skeleton, Stat } from '../../ui';
+import { Badge, Button, Card, Notice, PageHeader, SectionHeader, Segmented, Skeleton, Stat } from '../../ui';
 
 /** The service at a glance: how many organizations, people and documents, and what needs attention. */
 export default function PlatformOverviewPage() {
@@ -57,6 +58,8 @@ export default function PlatformOverviewPage() {
         </Notice>
       )}
 
+      <UsageRankingCard />
+
       <Card className="mt-6">
         <SectionHeader title="Suspended" className="mb-4"
           actions={<Link to="/platform/organizations?status=suspended" className="text-caption font-medium text-ink underline">See all</Link>} />
@@ -82,5 +85,74 @@ export default function PlatformOverviewPage() {
         )}
       </Card>
     </div>
+  );
+}
+
+/** Which organizations use the most: estimated cost first, then tokens. */
+function UsageRankingCard() {
+  const [period, setPeriod] = useState<Period>('30');
+  const [ranking, setRanking] = useState<UsageRanking | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setError(null);
+    platformApi.usage(Number(period)).then(setRanking).catch((err) => setError(errorMessage(err, 'Could not load usage')));
+  }, [period]);
+
+  const rows = ranking?.organizations.slice(0, 10) ?? [];
+  const unpriced = rows.reduce((sum, row) => sum + row.unpriced_calls, 0);
+
+  return (
+    <Card className="mt-6">
+      <SectionHeader
+        title="Usage"
+        description="Model tokens, estimated cost and requests per organization. Open one for its usage by feature."
+        actions={<Segmented size="sm" label="Period" items={[...PERIODS]} value={period} onChange={setPeriod} />}
+        className="mb-4"
+      />
+      {error ? (
+        <Notice tone="error">{error}</Notice>
+      ) : !ranking ? (
+        <div className="space-y-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-10" />)}</div>
+      ) : rows.length === 0 ? (
+        <p className="text-caption text-ink-muted">No usage recorded in this period.</p>
+      ) : (
+        <>
+          <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Usage by organization">
+            <table className="w-full min-w-[560px] text-left text-caption">
+              <thead className="text-ink-muted">
+                <tr className="border-b border-border">
+                  <th scope="col" className="py-2 pr-4 font-medium">Organization</th>
+                  <th scope="col" className="py-2 pr-4 text-right font-medium">Tokens</th>
+                  <th scope="col" className="py-2 pr-4 text-right font-medium">Est. cost</th>
+                  <th scope="col" className="py-2 pr-4 text-right font-medium">Requests</th>
+                  <th scope="col" className="py-2 text-right font-medium">Storage</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border tabular-nums text-ink">
+                {rows.map((row) => (
+                  <tr key={row.organization_id}>
+                    <th scope="row" className="py-3 pr-4 font-normal">
+                      <Link to={`/platform/organizations/${row.organization_id}`} className="font-medium text-ink underline">
+                        {row.display_name ?? 'Deleted organization'}
+                      </Link>
+                    </th>
+                    <td className="py-3 pr-4 text-right">{row.tokens.toLocaleString()}</td>
+                    <td className="py-3 pr-4 text-right">{usd(row.cost_usd)}</td>
+                    <td className="py-3 pr-4 text-right">{row.requests.toLocaleString()}</td>
+                    <td className="py-3 text-right">{formatBytes(row.storage_bytes)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {unpriced > 0 && (
+            <p className="mt-3 text-caption text-ink-muted">
+              {unpriced.toLocaleString()} call{unpriced === 1 ? '' : 's'} used a model without a configured price and {unpriced === 1 ? 'is' : 'are'} not in the cost.
+            </p>
+          )}
+        </>
+      )}
+    </Card>
   );
 }

@@ -2,9 +2,9 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 
-// Inside docker-compose the API is reachable as novera_backend; running
-// locally, set VITE_PROXY_TARGET=http://localhost:8000.
-const apiTarget = process.env.VITE_PROXY_TARGET || 'http://novera_backend:8000'
+// Running locally (`npm run dev` beside uvicorn on port 8000) the API is on
+// localhost. docker-compose sets VITE_PROXY_TARGET to the backend container.
+const apiTarget = process.env.VITE_PROXY_TARGET || 'http://localhost:8000'
 
 export default defineConfig({
   plugins: [react()],

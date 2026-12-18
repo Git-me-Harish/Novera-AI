@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import api, { errorMessage, type OrganizationUsage } from '../../services/api';
 import { QuotaMeter, formatBytes } from '../../components/admin/QuotaMeter';
+import { ConsumptionPanel, type Period } from '../../components/usage/Consumption';
 import { Badge, Button, Card, Notice, PageHeader, SectionHeader, Skeleton } from '../../ui';
 
 const RATE_LABELS: Record<keyof OrganizationUsage['rate_limits'], { label: string; unit: string }> = {
@@ -8,6 +9,7 @@ const RATE_LABELS: Record<keyof OrganizationUsage['rate_limits'], { label: strin
   chat_messages_per_day: { label: 'Questions', unit: 'per day' },
   upload_per_minute: { label: 'Uploads', unit: 'per minute' },
   api_per_minute: { label: 'All API requests', unit: 'per minute' },
+  chat_concurrent: { label: 'Answers at once', unit: 'across the organization' },
 };
 
 // Shared by everyone in the organization (see RateLimitMiddleware); 0 means no daily cap.
@@ -17,11 +19,12 @@ const rateValue = (key: keyof OrganizationUsage['rate_limits'], value: number) =
 export default function UsagePage() {
   const [usage, setUsage] = useState<OrganizationUsage | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [period, setPeriod] = useState<Period>('30');
 
   const load = useCallback(() => {
     setError(null);
-    api.getOrganizationUsage().then(setUsage).catch((err) => setError(errorMessage(err, 'Could not load usage')));
-  }, []);
+    api.getOrganizationUsage(Number(period)).then(setUsage).catch((err) => setError(errorMessage(err, 'Could not load usage')));
+  }, [period]);
   useEffect(() => { load(); }, [load]);
 
   return (
@@ -29,7 +32,7 @@ export default function UsagePage() {
       <PageHeader
         eyebrow="Administration"
         title="Usage & limits"
-        description="What your organization uses against its plan. Limits are set by the platform operator."
+        description="What your organization uses against its plan, and the model tokens it consumes. Limits are set by the platform operator."
         actions={usage && <Badge tone={usage.status === 'active' ? 'success' : 'error'}>{usage.status === 'active' ? 'Active' : 'Suspended'}</Badge>}
       />
 
@@ -67,6 +70,8 @@ export default function UsagePage() {
               ))}
             </dl>
           </Card>
+
+          <ConsumptionPanel consumption={usage.consumption} period={period} onPeriodChange={setPeriod} />
         </div>
       )}
     </div>

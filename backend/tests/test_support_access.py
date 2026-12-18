@@ -101,8 +101,8 @@ async def world(tmp_path, monkeypatch):
     # Capture emails instead of sending them.
     sent: list[SimpleNamespace] = []
 
-    async def _send(recipients, subject, paragraphs):
-        sent.append(SimpleNamespace(to=sorted(recipients), subject=subject, body=" ".join(paragraphs)))
+    async def _send(recipients, message):
+        sent.append(SimpleNamespace(to=sorted(recipients), subject=message.subject, body=message.text))
         return True
     monkeypatch.setattr(grants_service, "_send", _send)
 
