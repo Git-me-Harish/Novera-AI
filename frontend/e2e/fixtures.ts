@@ -117,7 +117,7 @@ export const USAGE = {
     storage_bytes: { limit: 5 * 1024 ** 3, used: 1.2 * 1024 ** 3, remaining: 3.8 * 1024 ** 3, percent: 24 },
     pending_invitations: 1,
   },
-  rate_limits: { chat_per_minute: 600, upload_per_minute: 60, api_per_minute: 3000, chat_messages_per_day: 0 },
+  rate_limits: { chat_per_minute: 600, upload_per_minute: 60, api_per_minute: 3000, chat_messages_per_day: 0, chat_concurrent: 10 },
 };
 
 export const AUDIT = [

@@ -5,7 +5,7 @@
  * Staff see organizations as metadata and counts, never their documents,
  * conversations or settings; nothing here returns customer content.
  */
-import { apiClient as client, type AuditEvent, type QuotaEntry } from './api';
+import { apiClient as client, type AuditEvent, type Consumption, type QuotaEntry } from './api';
 import type { SupportGrant, SupportLevel } from './support';
 
 export type PlatformRole = 'platform_owner' | 'platform_operator' | 'platform_support' | 'platform_auditor';
@@ -68,6 +68,25 @@ export interface RateLimits {
   upload_per_minute: number;
   api_per_minute: number;
   chat_messages_per_day: number;
+  /** Answers being prepared at the same moment, across all servers. */
+  chat_concurrent: number;
+}
+
+export interface OrganizationUsageRow {
+  organization_id: string;
+  display_name: string | null;
+  tokens: number;
+  cost_usd: number;
+  requests: number;
+  model_calls: number;
+  unpriced_calls: number;
+  storage_bytes: number;
+}
+
+export interface UsageRanking {
+  days: number;
+  since: string;
+  organizations: OrganizationUsageRow[];
 }
 
 export interface OwnerInvitation {
@@ -167,6 +186,14 @@ export const platformApi = {
   async deleteOrganization(id: string, confirmName: string):
     Promise<{ organization_id: string; removed: { users: number; documents: number; files_removed: number } }> {
     return (await client.delete(base(id), { data: { confirm_name: confirmName } })).data;
+  },
+
+  async usage(days = 30): Promise<UsageRanking> {
+    return (await client.get<UsageRanking>('/platform/usage', { params: { days } })).data;
+  },
+
+  async organizationUsage(id: string, days = 30): Promise<Consumption> {
+    return (await client.get<{ consumption: Consumption }>(`${base(id)}/usage`, { params: { days } })).data.consumption;
   },
 
   async getRateLimits(id: string): Promise<{ effective: RateLimits; overrides: Partial<RateLimits> }> {

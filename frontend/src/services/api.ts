@@ -195,7 +195,40 @@ export interface OrganizationUsage {
     upload_per_minute: number;
     api_per_minute: number;
     chat_messages_per_day: number;
+    chat_concurrent: number;
   };
+  consumption: Consumption;
+}
+
+/** Model features metered per organization (app/services/tenancy/metering.py). */
+export type UsageFeature =
+  | 'answers' | 'assistant' | 'answer_keys' | 'document_embeddings'
+  | 'query_embeddings' | 'reranking' | 'voice';
+
+export interface FeatureUsage {
+  feature: UsageFeature;
+  calls: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  /** Calls made with the organization's own provider keys. */
+  own_key_calls: number;
+  /** Estimated USD; null when this reader may not see any cost for the feature. */
+  cost_usd: number | null;
+}
+
+/** Usage over the last `days` days, today included. */
+export interface Consumption {
+  days: number;
+  since: string;
+  features: FeatureUsage[];
+  requests: Record<'chat_requests' | 'upload_requests' | 'api_requests' | 'voice_requests' | 'export_requests', number>;
+  daily: { day: string; tokens: number; requests: number }[];
+  tokens: number;
+  cost_usd: number;
+  /** Calls whose model has no price set; their cost is not in cost_usd. */
+  unpriced_calls: number;
+  /** "own_keys": cost covers only calls made with the organization's own keys. */
+  cost_scope: 'all' | 'own_keys';
 }
 
 export interface AuditEvent {
@@ -1385,8 +1418,8 @@ class APIService {
     return response.data;
   }
 
-  async getOrganizationUsage(): Promise<OrganizationUsage> {
-    const response = await client.get<OrganizationUsage>('/organization/usage');
+  async getOrganizationUsage(days = 30): Promise<OrganizationUsage> {
+    const response = await client.get<OrganizationUsage>('/organization/usage', { params: { days } });
     return response.data;
   }
 

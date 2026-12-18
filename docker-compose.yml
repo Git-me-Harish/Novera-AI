@@ -160,6 +160,7 @@ services:
     container_name: novera_frontend
     environment:
       VITE_API_URL: ""
+      VITE_PROXY_TARGET: "http://novera_backend:8000"
       VITE_APP_NAME: "Novera AI"
       VITE_APP_VERSION: "1.0.0"
     ports:

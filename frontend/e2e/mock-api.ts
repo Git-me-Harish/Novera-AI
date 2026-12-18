@@ -9,6 +9,7 @@ import {
   AI_PROVIDERS, AI_SETTINGS, ANSWER, AUDIT, CHUNKS, CONVERSATIONS, DOCUMENTS, INVITATIONS, MEMBERS, MESSAGES,
   MEMBER_PERMISSIONS, ORG_ID, ORGANIZATIONS, OTHER_ORG_ID, SOURCES, SUPPORT_PERMISSIONS, USAGE, USERS, customization, GROUNDED,
 } from './fixtures';
+import { consumption } from './mock-usage';
 import { evaluationState, handleEvaluation, type EvalMockState } from './mock-evaluation';
 import { WITHHELD_ANSWER, handleKnowledge, knowledgeState, seededBaseOf, type KnowledgeMockState } from './mock-knowledge';
 import { SUPPORT_TOKEN, handlePlatform, handleSupportAccess, platformPermissions, platformState, type PlatformMockState } from './mock-platform';
@@ -383,7 +384,9 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     if (key === 'GET /admin/users') return json(route, { total: MEMBERS.length, users: MEMBERS });
     if (key === 'GET /admin/users/stats') return json(route, { total_users: 5, active_users: 4, admin_users: 2, regular_users: 3, verified_users: 4 });
     if (key === 'GET /admin/stats/system') return json(route, { total_users: 5, total_documents: 5, total_chunks: 260, active_sessions: 3, storage_used_mb: 1228.8 });
-    if (key === 'GET /organization/usage') return json(route, USAGE);
+    if (key === 'GET /organization/usage') {
+      return json(route, { ...USAGE, consumption: consumption(Number(url.searchParams.get('days') ?? 30), 'own_keys') });
+    }
     if (key === 'GET /organization/invitations') return json(route, { items: INVITATIONS });
     if (key === 'GET /organization/audit-log') {
       const all = options.auditEvents

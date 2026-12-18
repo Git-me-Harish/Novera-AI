@@ -6,6 +6,7 @@
  * Invented content only.
  */
 import type { Route } from '@playwright/test';
+import { consumption } from './mock-usage';
 
 const NOW = '2026-11-20T10:00:00.000Z';
 const ago = (hours: number) => new Date(Date.parse(NOW) - hours * 3_600_000).toISOString();
@@ -24,7 +25,7 @@ export const platformPermissions = (roles: string[]) =>
 export const ACME = '00000000-0000-4000-8000-000000000001';
 export const GLOBEX = '00000000-0000-4000-8000-000000000002';
 
-const RATE_DEFAULTS = { chat_per_minute: 600, upload_per_minute: 60, api_per_minute: 3000, chat_messages_per_day: 0 };
+const RATE_DEFAULTS = { chat_per_minute: 600, upload_per_minute: 60, api_per_minute: 3000, chat_messages_per_day: 0, chat_concurrent: 10 };
 
 type Member = { id: string; email: string; full_name: string | null; role: string; is_active: boolean; created_at: string; last_login: string | null };
 type Org = {
@@ -219,6 +220,21 @@ export async function handlePlatform(
     });
   }
 
+  if (path === '/platform/usage' && method === 'GET') {
+    const days = Number(url.searchParams.get('days') ?? 30);
+    // Largest first, as metering.ranking orders them; Globex used nothing.
+    const acme = state.organizations.find((o) => o.id === ACME);
+    const usage = consumption(days, 'all');
+    return json(route, {
+      days, since: usage.since,
+      organizations: acme ? [{
+        organization_id: ACME, display_name: acme.display_name, tokens: usage.tokens, cost_usd: usage.cost_usd,
+        requests: Object.values(usage.requests).reduce((n, r) => n + r, 0), model_calls: 1712,
+        unpriced_calls: usage.unpriced_calls, storage_bytes: acme.storage_bytes,
+      }] : [],
+    });
+  }
+
   if (path === '/platform/organizations' && method === 'GET') {
     const search = (url.searchParams.get('search') ?? '').toLowerCase();
     const status = url.searchParams.get('status');
@@ -280,6 +296,9 @@ export async function handlePlatform(
       Object.assign(org, { status: 'active', suspended_at: null, suspended_reason: null });
       record('organization.reactivated', org);
       return json(route, view(org));
+    }
+    if (rest === '/usage' && method === 'GET') {
+      return json(route, { organization_id: org.id, consumption: consumption(Number(url.searchParams.get('days') ?? 30), 'all') });
     }
     if (rest === '/rate-limits' && method === 'GET') return json(route, { effective: rateLimits(org), overrides: org.overrides });
     if (rest === '/rate-limits' && method === 'PUT') {

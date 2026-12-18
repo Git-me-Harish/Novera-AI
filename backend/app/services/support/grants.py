@@ -26,7 +26,6 @@ Rules, enforced here and nowhere else:
 from __future__ import annotations
 
 import asyncio
-import html
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
 from uuid import UUID
@@ -50,6 +49,7 @@ from app.models.organization import Organization
 from app.models.support import SupportGrant
 from app.models.tenancy import OrganizationMembership
 from app.models.user import User
+from app.services.email import templates
 from app.services.platform import staff
 from app.services.tenancy import audit, memberships
 from app.services.tenancy.audit import Action
@@ -375,62 +375,90 @@ def _link(path: str) -> str:
     return f"{settings.frontend_url.rstrip('/')}{path}"
 
 
-async def _send(recipients: Iterable[str], subject: str, paragraphs: list[str]) -> bool:
+async def _send(recipients: Iterable[str], message: "templates.Email") -> bool:
     recipients = [r for r in recipients if r]
     if not settings.smtp_user or not recipients:
         return False
     from app.services.email.email_service import email_service
 
-    body = "".join(f"<p>{p}</p>" for p in paragraphs)
-    text = "\n\n".join(html.unescape(p.replace("<strong>", "").replace("</strong>", "")) for p in paragraphs)
     sent = True
     for recipient in recipients:
         try:
             # smtplib blocks; never run it on the event loop.
-            sent &= bool(await asyncio.to_thread(email_service.send_email, recipient, subject, body, text))
+            sent &= bool(await asyncio.to_thread(email_service.send, recipient, message))
         except Exception as exc:
             logger.error(f"Support access email failed: {type(exc).__name__}")
             sent = False
     return sent
 
 
+_OWNER_REASON = "You received this because you are an owner of this organization on Novera."
+_STAFF_REASON = "You received this because you asked for support access on Novera."
+
+
+def _until(moment) -> str:
+    return f"{moment:%d %b %Y %H:%M} UTC"
+
+
 async def email_owners_about_request(owners: list[str], grant: SupportGrant, org_name: str) -> bool:
-    staff_email, org, reason = (html.escape(v) for v in (grant.requested_by_email, org_name, grant.reason))
-    return await _send(owners, f"Novera support asks to access {org_name}", [
-        f"<strong>{staff_email}</strong> from Novera support asks for "
-        f"<strong>{grant.requested_level}</strong> access to {org} for {grant.requested_hours} hours.",
-        f"Reason: {reason}",
-        "Nothing is shared until an owner approves. You choose the level and how long it lasts, "
-        "and you can revoke it at any time.",
-        f'<a href="{html.escape(_link("/admin/support"))}">Review the request</a>',
-    ])
+    return await _send(owners, templates.support_notice(
+        subject=f"Novera support asks to access {org_name}",
+        eyebrow="Support access request",
+        heading=f"Novera support asks to access {org_name}",
+        paragraphs=[f"**{grant.requested_by_email}** from Novera support asks for **{grant.requested_level}** "
+                    f"access to {org_name} for {grant.requested_hours} hours.",
+                    f"Reason: {grant.reason}"],
+        action=templates.Action("Review the request", _link("/admin/support")),
+        facts=["Nothing is shared until an owner approves.",
+               "You choose the level and how long it lasts, and you can revoke it at any time."],
+        reason=_OWNER_REASON,
+    ))
 
 
 async def email_owners_about_break_glass(owners: list[str], grant: SupportGrant, org_name: str) -> bool:
-    staff_email, org, reason = (html.escape(v) for v in (grant.requested_by_email, org_name, grant.reason))
-    return await _send(owners, f"Emergency access to {org_name} by Novera", [
-        f"<strong>{staff_email}</strong>, a Novera platform owner, opened <strong>emergency view-only access</strong> "
-        f"to {org} until {grant.expires_at:%d %b %Y %H:%M} UTC, without waiting for approval.",
-        f"Reason: {reason}",
-        "Everything they do is in your audit log. You can end the access now.",
-        f'<a href="{html.escape(_link("/admin/support"))}">Review or revoke</a>',
-    ])
+    return await _send(owners, templates.support_notice(
+        subject=f"Emergency access to {org_name} by Novera",
+        eyebrow="Emergency access",
+        heading=f"Emergency access to {org_name}",
+        paragraphs=[f"**{grant.requested_by_email}**, a Novera platform owner, opened **emergency view-only "
+                    f"access** to {org_name} until {_until(grant.expires_at)}, without waiting for approval.",
+                    f"Reason: {grant.reason}"],
+        action=templates.Action("Review or revoke", _link("/admin/support")),
+        facts=["Everything they do is recorded in your audit log.", "You can end the access now."],
+        reason=_OWNER_REASON,
+    ))
 
 
 async def email_staff_about_decision(grant: SupportGrant, org_name: str) -> bool:
-    org = html.escape(org_name)
     if grant.status == "approved":
-        lines = [f"An owner of {org} approved <strong>{grant.level}</strong> access until "
-                 f"{grant.expires_at:%d %b %Y %H:%M} UTC.",
-                 f'<a href="{html.escape(_link("/platform/support"))}">Open the platform console</a>']
+        message = templates.support_notice(
+            subject=f"Support access to {org_name}: approved",
+            eyebrow="Support access",
+            heading=f"Access to {org_name} approved",
+            paragraphs=[f"An owner of {org_name} approved **{grant.level}** access until "
+                        f"{_until(grant.expires_at)}."],
+            action=templates.Action("Open the platform console", _link("/platform/support")),
+            reason=_STAFF_REASON,
+        )
     else:
-        lines = [f"An owner of {org} declined your support access request."]
-    return await _send([grant.requested_by_email], f"Support access to {org_name}: {grant.status}", lines)
+        message = templates.support_notice(
+            subject=f"Support access to {org_name}: {grant.status}",
+            eyebrow="Support access",
+            heading=f"Access to {org_name} declined",
+            paragraphs=[f"An owner of {org_name} declined your support access request."],
+            reason=_STAFF_REASON,
+        )
+    return await _send([grant.requested_by_email], message)
 
 
 async def email_staff_about_revocation(grant: SupportGrant, org_name: str) -> bool:
-    return await _send([grant.requested_by_email], f"Support access to {org_name} was revoked",
-                       [f"An owner of {html.escape(org_name)} ended your support access."])
+    return await _send([grant.requested_by_email], templates.support_notice(
+        subject=f"Support access to {org_name} was revoked",
+        eyebrow="Support access",
+        heading=f"Access to {org_name} ended",
+        paragraphs=[f"An owner of {org_name} ended your support access."],
+        reason=_STAFF_REASON,
+    ))
 
 
 __all__ = [

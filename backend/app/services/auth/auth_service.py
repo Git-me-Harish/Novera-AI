@@ -620,8 +620,9 @@ class AuthService:
             # Generate verification token
             verification_token = new_token()
             
-            # Token expires in 24 hours
-            expires_at = datetime.now(timezone.utc) + timedelta(hours=24)
+            from app.services.email.email_service import VERIFICATION_LINK_HOURS
+
+            expires_at = datetime.now(timezone.utc) + timedelta(hours=VERIFICATION_LINK_HOURS)
 
             # Store token in database
             token_entry = EmailVerificationToken(

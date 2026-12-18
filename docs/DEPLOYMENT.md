@@ -374,6 +374,18 @@ cd /app && alembic downgrade 20261214_hashed_tokens
   process at once through a change counter in Redis
   (`org_cfg:<org>:version`), instead of after the 60-second cache.
 
+### Emails
+
+Every email (password reset, email confirmation, invitations, support
+access) uses one layout drawn from the app's design system
+(`backend/app/services/email/templates.py`): the product name as a text
+wordmark, flat surfaces, a near-black button, and a plain-text part with
+the full link. It loads no images, so nothing breaks when a mail app
+blocks them, and organizations' logos are not used. Links are built from
+`FRONTEND_URL`, which must be the public `https://` address in production.
+Preview them all without sending: `python scripts/preview_emails.py <folder>`
+(from `backend/`).
+
 ### Stored files
 
 Each organization's files live in its own folder on the disk:
@@ -549,6 +561,21 @@ cd backend
 export DATABASE_URL=postgresql+asyncpg://novera_app:novera_app@localhost:5433/novera_rls
 alembic upgrade heads && python -m pytest tests/test_row_security.py -q
 ```
+
+### Release checklist (`staging` → `main`)
+
+1. CI is green on `staging`, and the release pull request lists every
+   merged stage.
+2. Back up the production database (see *Backups*) and note the current
+   Alembic revision, so a failed migration can be restored.
+3. Review the new migrations in the pull request. Each must keep working
+   with the previous code for one deploy.
+4. Check the environment against `.env.example`: new settings
+   (`ORG_CHAT_CONCURRENT`, `RATE_LIMIT_FAIL_CLOSED`, `LLM_PRICING` for
+   every model in use) and `FRONTEND_URL` for email links.
+5. Merge, wait for the deploy, then run the smoke test above.
+6. If anything fails, roll back in Render (see *Rollback*) and restore
+   from the backup only if a migration changed data.
 
 ### Environment changes
 

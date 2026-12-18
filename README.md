@@ -342,6 +342,18 @@ npm run dev        # http://localhost:5173
 ```
 
 Stop with `Ctrl+C` in each terminal, then `docker compose stop novera_postgres novera_redis`.
+
+Notes for this setup:
+
+- `npm run dev` sends `/api` to `http://localhost:8000`. Inside Docker
+  Compose the frontend container sets `VITE_PROXY_TARGET` to the backend
+  container instead; set it yourself only to point at another API.
+- If `DATABASE_URL` uses a Postgres superuser (the Docker default), the API
+  logs that row-level security is not enforced. That is expected locally;
+  production and CI connect as a role without that privilege.
+- To see every email Novera sends without sending one:
+  `..\venv\Scripts\python.exe scripts\preview_emails.py <folder>` (from `backend\`)
+  writes each as `.html` and `.txt`.
 Data persists in Docker volumes; `docker compose down -v` would delete it.
 
 Tests: `cd backend; ..\venv\Scripts\python.exe -m pytest tests\test_grounding.py -q`

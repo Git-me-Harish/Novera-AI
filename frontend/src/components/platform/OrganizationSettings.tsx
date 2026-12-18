@@ -4,6 +4,8 @@ import platformApi, { type OrganizationUpdate, type PlatformOrganizationDetail, 
 import { QuotaMeter, formatBytes } from '../admin/QuotaMeter';
 import { Button, Card, Field, Input, Notice, SectionHeader, Skeleton, Textarea } from '../../ui';
 import { toast } from '../../utils/toast';
+import { ConsumptionPanel, type Period } from '../usage/Consumption';
+import type { Consumption } from '../../services/api';
 import { limitInvalid, limitText, limitValue } from './limits';
 
 const PLAN_LIMITS = [
@@ -17,6 +19,7 @@ const RATES: { key: keyof RateLimits; label: string; unit: string; min: number }
   { key: 'chat_messages_per_day', label: 'Questions', unit: 'per day (0 = no cap)', min: 0 },
   { key: 'upload_per_minute', label: 'Uploads', unit: 'per minute', min: 1 },
   { key: 'api_per_minute', label: 'All API requests', unit: 'per minute', min: 1 },
+  { key: 'chat_concurrent', label: 'Answers at once', unit: 'across all servers', min: 1 },
 ];
 
 /** Usage against the plan, as counts. */
@@ -115,7 +118,7 @@ export function DetailsPanel({ organization, canManage, onSaved }: {
 /** Per-organization request limits; an empty box uses the service default. */
 export function RateLimitsPanel({ organizationId, canManage }: { organizationId: string; canManage: boolean }) {
   const [effective, setEffective] = useState<RateLimits | null>(null);
-  const [form, setForm] = useState<Record<keyof RateLimits, string>>({ chat_per_minute: '', chat_messages_per_day: '', upload_per_minute: '', api_per_minute: '' });
+  const [form, setForm] = useState<Record<keyof RateLimits, string>>({ chat_per_minute: '', chat_messages_per_day: '', upload_per_minute: '', api_per_minute: '', chat_concurrent: '' });
   const [saved, setSaved] = useState(form);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -179,4 +182,22 @@ export function RateLimitsPanel({ organizationId, canManage }: { organizationId:
       )}
     </Card>
   );
+}
+
+/** Metered usage with every estimated cost, for platform staff. */
+export function OrganizationConsumption({ organizationId }: { organizationId: string }) {
+  const [period, setPeriod] = useState<Period>('30');
+  const [consumption, setConsumption] = useState<Consumption | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setError(null);
+    platformApi.organizationUsage(organizationId, Number(period))
+      .then(setConsumption)
+      .catch((err) => setError(errorMessage(err, 'Could not load usage')));
+  }, [organizationId, period]);
+
+  if (error) return <Notice tone="error">{error}</Notice>;
+  if (!consumption) return <Skeleton className="h-96" />;
+  return <ConsumptionPanel consumption={consumption} period={period} onPeriodChange={setPeriod} />;
 }
