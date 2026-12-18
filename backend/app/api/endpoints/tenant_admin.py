@@ -21,7 +21,7 @@ from app.db.session import get_db
 from app.models.organization import Organization
 from app.models.tenancy import OrganizationInvitation
 from app.models.user import User
-from app.services.tenancy import audit, invitations, quotas
+from app.services.tenancy import audit, invitations, metering, quotas
 from app.services.tenancy.audit import Action
 from app.services.tenancy.limits import effective_limits
 from app.services.tenancy.roles import RoleChangeDenied
@@ -46,6 +46,7 @@ async def _target_org(db: AsyncSession, user: Principal, organization_id: Option
 @router.get("/organization/usage")
 async def organization_usage(
     organization_id: Optional[UUID] = Query(None),
+    days: int = Query(30, ge=1, le=90),
     db: AsyncSession = Depends(get_db),
     user: Principal = Depends(get_current_admin_user),
 ):
@@ -56,6 +57,8 @@ async def organization_usage(
         "status": "active" if org.is_active else "suspended",
         "quotas": quotas.limits_view(org, current),
         "rate_limits": effective_limits(org),
+        # Estimated cost only for calls made with the organization's own keys.
+        "consumption": await metering.summary(db, org.id, days=days, include_platform_cost=False),
     }
 
 

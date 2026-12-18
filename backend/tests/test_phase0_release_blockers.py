@@ -49,7 +49,10 @@ def test_document_ingestion_uses_durable_worker_queue():
     worker = _source("app/workers/document_worker.py")
     assert "BackgroundTasks" not in documents
     assert "document_job_queue.enqueue" in documents
-    assert "xgroup_create" in queue
+    # Jobs go on their organization's stream; the worker creates the
+    # consumer group on first read and acknowledges each job.
+    assert "def add_job" in queue and "xadd" in queue
+    assert "xgroup_create" in worker
     assert "xack" in worker
     assert "DEAD_LETTER_STREAM_KEY" in worker
 

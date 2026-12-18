@@ -29,6 +29,8 @@ from loguru import logger
 from app.core.config import settings
 from app.services.ai.registry import ChatChain, chat_chain_for, platform_chain, utility_chain
 from app.services.ai.types import ChatMessage, ChatResult, ProviderError, ProviderNotConfigured
+from app.services.tenancy import metering
+from app.services.tenancy.fairness import FairGate
 
 _CACHE_TTL_SECONDS = 300
 _CACHE_PROMPT_VERSION = "v8-grounded"
@@ -50,8 +52,10 @@ PROVIDER_UNAVAILABLE_ANSWER = (
 _BILLING_MARKERS = ("prepayment credits", "credits are depleted", "billing")
 
 # Configurable per-process concurrency; a global one-at-a-time lock made
-# unrelated requests queue behind each other.
-_LLM_SEMAPHORE = asyncio.Semaphore(settings.llm_max_concurrency)
+# unrelated requests queue behind each other. Waiting calls are served one
+# organization at a time in turn, so a flood from one tenant cannot hold
+# another tenant's question behind it.
+_LLM_GATE = FairGate(settings.llm_max_concurrency)
 # label -> monotonic time until which that model is skipped
 _circuit_open_until: dict[str, float] = {}
 
@@ -162,11 +166,13 @@ class LLMService:
         json_mode: bool = False,
         timeout: float = _ANSWER_TIMEOUT,
         use_cache: bool = True,
+        purpose: str = metering.ASSISTANT,
     ) -> Optional[ChatResult]:
         """Run one completion through the chain.
 
         Returns None when every model failed (outage, billing, misconfiguration).
         A ChatResult whose ``text`` is None means the model blocked the answer.
+        ``purpose`` is the usage-meter feature the call is counted under.
         """
         try:
             chain = chain or platform_chain()
@@ -228,11 +234,18 @@ class LLMService:
                 logger.error(f"{client.label} unexpected error: {type(exc).__name__}")
                 return None
 
-        async with _LLM_SEMAPHORE:
+        async with _LLM_GATE.slot(chain.organization_id):
             for passes in range(2):
                 for client in chain.clients:
                     result = await _attempt(client)
                     if result is not None:
+                        metering.record_model_call(
+                            chain.organization_id, purpose, client.label,
+                            billed_to=metering.payer_of(client),
+                            prompt_tokens=result.usage.prompt_tokens,
+                            completion_tokens=result.usage.completion_tokens,
+                            cached_tokens=result.usage.cached_tokens,
+                        )
                         if result.text is not None and use_cache:
                             await _cache_set(key, result)
                         if client is not chain.primary:
@@ -302,6 +315,7 @@ class LLMService:
             system=system_instruction,
             temperature=0.7 if is_conversational else None,
             timeout=_ANSWER_TIMEOUT,
+            purpose=metering.ANSWERS,
         )
         if result is None:
             # Never expose provider/billing details to end users.
@@ -374,7 +388,8 @@ class LLMService:
                 "from the organization's documents. Be warm and guide the user."
             )
         result = await self.complete(
-            prompt, chain=chain, temperature=0.7, max_tokens=500, timeout=_CONVERSATIONAL_TIMEOUT
+            prompt, chain=chain, temperature=0.7, max_tokens=500, timeout=_CONVERSATIONAL_TIMEOUT,
+            purpose=metering.ANSWERS,
         )
         if result is None or result.text is None:
             return {

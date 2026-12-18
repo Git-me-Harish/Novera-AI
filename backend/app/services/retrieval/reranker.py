@@ -16,6 +16,7 @@ from loguru import logger
 from app.core.config import settings
 from app.services.ai import registry
 from app.services.ai.types import ProviderError
+from app.services.tenancy import metering
 
 _RERANK_TIMEOUT = 10.0   # seconds
 
@@ -52,7 +53,10 @@ class RerankingService:
         query: str,
         chunks: list[dict[str, Any]],
         top_n: Optional[int] = None,
+        *,
+        organization_id: Any = None,
     ) -> list[dict[str, Any]]:
+        """Chunks in relevance order; the call is metered to ``organization_id`` when given."""
         if not chunks:
             return []
         n = top_n or self.top_n
@@ -67,6 +71,7 @@ class RerankingService:
             logger.error(f"Reranking failed on {client.label} "
                          f"({'billing' if exc.billing else exc.status}) — using fused order")
             return self._fallback_ranking(chunks, n)
+        metering.record_model_call(organization_id, metering.RERANKING, client.label, priced_per_call=True)
         reranked = []
         for index, score in ranked:
             if 0 <= index < len(chunks):

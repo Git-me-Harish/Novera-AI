@@ -1,4 +1,15 @@
-""" Sliding-window rate limiter middleware """
+"""Sliding-window rate limiter, per-organization fairness and the request meter.
+
+For every API request: the caller's own limit, their organization's
+per-minute limit and daily chat allowance, and for chat the organization's
+cap on answers in preparation at once (``OrganizationSlots``). Admitted
+requests are counted in the usage meter.
+
+Costly requests (chat, uploads, voice, export) are refused with 503 when the
+limiter cannot reach Redis, so nothing expensive runs without a limit
+(``RATE_LIMIT_FAIL_CLOSED``, on by default outside development and tests).
+Every other request is allowed through during such an outage.
+"""
 from __future__ import annotations
 
 import secrets
@@ -12,9 +23,18 @@ from loguru import logger
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp
 
+from app.core.config import settings
 from app.core.net import client_ip
 from app.core.redis_manager import redis_manager
+from app.services.tenancy import metering
+from app.services.tenancy.fairness import LimiterUnavailable, organization_slots
 from app.services.tenancy.limits import limits_for
+
+# Requests that spend model calls, storage or heavy processing.
+COSTLY = frozenset({"chat", "upload", "transcribe", "export"})
+# The organization's per-minute limit each category counts against.
+_ORG_BUCKET = {"chat": "chat", "upload": "upload"}
+CONCURRENCY_RETRY_SECONDS = 5
 
 
 @dataclass
@@ -68,8 +88,6 @@ def _principal(request: Request) -> tuple[str, Optional[str]]:
         try:
             from jose import jwt as jose_jwt
 
-            from app.core.config import settings
-
             payload = jose_jwt.decode(
                 auth[7:], settings.secret_key, algorithms=[settings.algorithm],
                 options={"verify_exp": False},
@@ -82,14 +100,20 @@ def _principal(request: Request) -> tuple[str, Optional[str]]:
 
 
 def _org_category(path: str, method: str) -> str:
-    if method == "POST" and path.rstrip("/") == "/api/v1/chat":
-        return "chat"
-    if method == "POST" and path.startswith("/api/v1/documents/upload"):
-        return "upload"
+    path = path.rstrip("/")
+    if method == "POST":
+        if path == "/api/v1/chat":
+            return "chat"
+        if path.startswith("/api/v1/documents/upload"):
+            return "upload"
+        if path == "/api/v1/chat/transcribe":
+            return "transcribe"
+        if path == "/api/v1/organization/export":
+            return "export"
     return "api"
 
 
-async def _sliding_window_count(bucket_key: str, window: int) -> int:
+async def _sliding_window_count(bucket_key: str, window: int, strict: bool = False) -> int:
     """
     True sliding-window counter using Redis sorted set.
 
@@ -119,16 +143,37 @@ async def _sliding_window_count(bucket_key: str, window: int) -> int:
             results = await pipe.execute()
             return int(results[2])  # zcard result
         except Exception as e:
+            if strict:
+                raise LimiterUnavailable(type(e).__name__) from e
             logger.warning(f"Sliding-window ZSET error: {e} — falling back to INCR")
+    elif strict:
+        raise LimiterUnavailable("Redis is not connected")
 
     return await redis_manager.increment(f"rl_fw:{bucket_key}", ttl=window)
+
+
+async def _daily_count(key: str, strict: bool) -> int:
+    if strict:
+        if not redis_manager.is_redis_active:
+            raise LimiterUnavailable("Redis is not connected")
+        try:
+            pipe = redis_manager._client.pipeline()
+            pipe.incr(key)
+            pipe.expire(key, 2 * 86400)
+            return int((await pipe.execute())[0])
+        except Exception as exc:
+            raise LimiterUnavailable(type(exc).__name__) from exc
+    try:
+        return await redis_manager.increment(key, ttl=2 * 86400)
+    except Exception:
+        return 0
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
     """
     True sliding-window rate limiting via Redis sorted sets.
-    Returns HTTP 429 with Retry-After when a limit is exceeded.
-    Fails open if Redis is unavailable.
+    Returns HTTP 429 with Retry-After when a limit is exceeded, and 503 for a
+    costly request the limiter cannot check (see the module docstring).
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -142,6 +187,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         identifier, organization_id = _principal(request)
+        category = _org_category(path, method)
+        strict = category in COSTLY and settings.limiter_fails_closed
+        if strict and not redis_manager.is_redis_active:
+            if not await redis_manager.reconnect(settings.redis_url):
+                return _unavailable(category)
         checks: list[tuple[str, str, int, int]] = []  # (scope, bucket, limit, window)
 
         rule = _match_rule(path, method)
@@ -152,11 +202,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         daily_key = None
         daily_limit = 0
+        limits: dict[str, int] = {}
         if organization_id:
             limits = await limits_for(organization_id)
-            category = _org_category(path, method)
-            checks.append(("organization", f"org:{organization_id}:{category}",
-                           limits[f"{category}_per_minute"], 60))
+            bucket = _ORG_BUCKET.get(category, "api")
+            checks.append(("organization", f"org:{organization_id}:{bucket}",
+                           limits[f"{bucket}_per_minute"], 60))
             if category == "chat" and limits["chat_messages_per_day"]:
                 daily_limit = limits["chat_messages_per_day"]
                 daily_key = f"org_day:{organization_id}:chat:{time.strftime('%Y%m%d', time.gmtime())}"
@@ -164,8 +215,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         tightest: Optional[tuple[str, int, int, int]] = None  # scope, limit, remaining, window
         for scope, bucket, limit, window in checks:
             try:
-                count = await _sliding_window_count(bucket, window)
+                count = await _sliding_window_count(bucket, window, strict)
             except Exception as exc:
+                if strict:
+                    logger.error(f"Rate limit check failed ({scope}): {type(exc).__name__} — refusing {category}")
+                    return _unavailable(category)
                 # Availability over strictness: a Redis outage must not take the API down.
                 logger.warning(f"Rate limit check error ({scope}): {type(exc).__name__} — allowing")
                 continue
@@ -180,15 +234,43 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         if daily_key:
             try:
-                used = await redis_manager.increment(daily_key, ttl=2 * 86400)
-            except Exception:
-                used = 0
+                used = await _daily_count(daily_key, strict)
+            except LimiterUnavailable:
+                return _unavailable(category)
             if used > daily_limit:
                 seconds_left = 86400 - int(time.time()) % 86400
                 return _too_many("organization_daily", daily_limit, seconds_left,
                                  "Your organization has used today's chat allowance.")
 
-        response = await call_next(request)
+        # One organization's answers in preparation at once, across servers.
+        slot: Optional[str] = None
+        if organization_id and category == "chat":
+            limit = limits["chat_concurrent"]
+            try:
+                slot = await organization_slots.acquire(organization_id, limit)
+            except LimiterUnavailable:
+                if strict:
+                    return _unavailable(category)
+                slot = ""  # no shared limiter: allowed, nothing to release
+            if slot is None:
+                logger.warning(f"Concurrency limit reached: org:{organization_id} ({limit} answers in preparation)")
+                return _too_many(
+                    "organization_concurrency", limit, CONCURRENCY_RETRY_SECONDS,
+                    f"Your organization already has {limit} answers in preparation. "
+                    "Try again in a moment.",
+                )
+
+        if organization_id:
+            metering.record_request(organization_id, category)
+
+        try:
+            response = await call_next(request)
+        except BaseException:
+            if slot:
+                await organization_slots.release(organization_id, slot)
+            raise
+        if slot:
+            response = _release_after_body(response, organization_id, slot)
         if tightest is not None:
             scope, limit, remaining, window = tightest
             response.headers["X-RateLimit-Limit"] = str(limit)
@@ -196,6 +278,32 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             response.headers["X-RateLimit-Reset"] = str(int(time.time()) + window)
             response.headers["X-RateLimit-Scope"] = scope
         return response
+
+
+def _release_after_body(response: Response, organization_id: str, slot: str) -> Response:
+    """Hold the slot until the last byte is sent: a streamed answer is still
+    being prepared after the handler returns. Runs on disconnect too."""
+    body = response.body_iterator
+
+    async def released():
+        try:
+            async for chunk in body:
+                yield chunk
+        finally:
+            await organization_slots.release(organization_id, slot)
+
+    response.body_iterator = released()
+    return response
+
+
+def _unavailable(category: str) -> JSONResponse:
+    message = "This is briefly unavailable. Try again in a moment."
+    return JSONResponse(
+        status_code=503,
+        content={"error": "Service Unavailable", "detail": message, "message": message,
+                 "scope": "limiter_unavailable", "category": category, "retry_after": 10},
+        headers={"Retry-After": "10"},
+    )
 
 
 def _too_many(scope: str, limit: int, retry_after: int, message: str) -> JSONResponse:

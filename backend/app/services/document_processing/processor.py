@@ -90,7 +90,8 @@ class DocumentProcessor:
             logger.info("Step 3: Generating embeddings")
             chunks_with_embeddings = await embedding_service.embed_chunks_with_context(
                 [chunk.to_dict() for chunk in chunks],
-                document_title=document.filename
+                document_title=document.filename,
+                organization_id=document.organization_id,
             )
             
             # Step 4: Store chunks in database WITH TITLE GENERATION
@@ -174,6 +175,7 @@ class DocumentProcessor:
                     section_title=chunk_data.get("section_title"),
                     page_numbers=chunk_data.get("page_numbers"),
                     chunk_index=chunk_data["chunk_index"],
+                    organization_id=organization_id,
                 )
 
                 logger.debug(
@@ -242,7 +244,8 @@ class DocumentProcessor:
                     chunk_type=chunk_data['chunk_type'],
                     section_title=chunk_data.get('section_title'),
                     page_numbers=chunk_data.get('page_numbers'),
-                    chunk_index=chunk_data['chunk_index']
+                    chunk_index=chunk_data['chunk_index'],
+                    organization_id=organization_id,
                 )
                 logger.debug(f"Generated title for chunk {chunk_data['chunk_index']}: '{title}'")
             except Exception as e:
@@ -330,7 +333,8 @@ class DocumentProcessor:
                 chunks_with_embeddings = (
                     await embedding_service.embed_chunks_with_context(
                         [chunk.to_dict() for chunk in chunks],
-                        document_title=document.filename
+                        document_title=document.filename,
+                        organization_id=document.organization_id,
                     )
                 )
 

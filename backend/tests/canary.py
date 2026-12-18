@@ -39,6 +39,7 @@ from app.models.organization import Organization
 from app.models.platform import PlatformRoleAssignment
 from app.models.support import SupportGrant
 from app.models.tenancy import OrganizationInvitation, OrganizationMembership
+from app.models.usage import UsageDaily
 from app.models.user import User
 
 PASSWORD = "Canary-Tenant-Passw0rd!"
@@ -168,6 +169,10 @@ def _tenant(name: str, tag: str, axis: int, files: Path, *, active: bool = True)
     grant = SupportGrant(id=uuid4(), organization_id=org.id, requested_by_email=f"support-{tag}@novera.test",
                          reason="Help with a failing upload", requested_level="view",
                          requested_hours=4, status="pending")
+    # A day of metered usage, so isolation and deletion cover the meter too.
+    usage = UsageDaily(organization_id=org.id, day=datetime.now(timezone.utc).date(), feature="answers",
+                       model="test:canary", billed_to="platform", calls=3, prompt_tokens=300,
+                       completion_tokens=90)
     tenant = Tenant(name=name, org=org, owner=owner, member=member, base=base,
                     restricted_base=restricted_base, group=group, document=document, chunk=chunk,
                     conversation=conversation, eval_set=eval_set, case=case, invitation=invitation,
@@ -181,7 +186,7 @@ def _tenant(name: str, tag: str, axis: int, files: Path, *, active: bool = True)
     # Insert order follows the foreign keys.
     rows = [[org], [owner, member, base, restricted_base, group],
             [membership(owner, org.id, "org_admin"), membership(member, org.id, "user"),
-             document, eval_set, conversation, invitation, grant],
+             document, eval_set, conversation, invitation, grant, usage],
             [chunk, case, *messages,
              GroupMember(group_id=group.id, user_id=member.id, organization_id=org.id),
              KnowledgeBaseGrant(knowledge_base_id=restricted_base.id, group_id=group.id, organization_id=org.id)]]
@@ -210,7 +215,7 @@ async def build_world(files: Path) -> SimpleNamespace:
 
 _BY_ORG = [
     "audit_events", "conversation_messages", "conversations", "eval_cases", "eval_sets",
-    "organization_invitations", "organization_customizations", "response_cache_entries",
+    "organization_invitations", "organization_customizations", "response_cache_entries", "usage_daily",
 ]
 
 

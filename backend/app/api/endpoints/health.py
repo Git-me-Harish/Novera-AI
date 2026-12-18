@@ -96,15 +96,23 @@ async def detailed_health_check(
         }
         if redis_manager.is_redis_active:
             client = redis_manager._client
-            pending = await client.xpending(STREAM_KEY, CONSUMER_GROUP)
+            try:
+                pending = await client.xpending(STREAM_KEY, CONSUMER_GROUP)
+            except Exception:  # the worker creates the shared stream when it starts
+                pending = None
             metric_keys = [
                 f"{METRICS_PREFIX}{name}"
                 for name in ("succeeded", "failed", "retried", "dead_lettered", "dropped")
             ]
             metric_values = await client.mget(metric_keys)
+            from app.services.document_processing.job_queue import document_job_queue
+
             health["checks"]["document_queue"] = {
                 "status": "healthy",
+                # Jobs queued before per-organization streams, then the
+                # organizations' own queues (see job_queue).
                 "stream_depth": await client.xlen(STREAM_KEY),
+                **(await document_job_queue.depth()),
                 "pending": int((pending or {}).get("pending", 0)),
                 "dead_letter_depth": await client.xlen(DEAD_LETTER_STREAM_KEY),
                 "metrics": {

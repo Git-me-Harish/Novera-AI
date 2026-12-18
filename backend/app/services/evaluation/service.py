@@ -28,6 +28,7 @@ from app.models.document import Chunk, Document
 from app.models.evaluation import CATEGORIES, EvalCase, EvalSet
 from app.services.evaluation import drafting
 from app.services.evaluation.drafting import Passage
+from app.services.tenancy import metering
 
 MIN_PASSAGE_WORDS = 50
 CONCURRENCY = 3
@@ -274,7 +275,8 @@ async def generate_drafts(db: AsyncSession, set_id: UUID, organization_id: UUID,
 
         async def complete(prompt: str) -> Optional[str]:
             result = await llm_service.complete(prompt, chain=chain, temperature=0.7, max_tokens=900,
-                                                json_mode=True, timeout=_CALL_TIMEOUT, use_cache=False)
+                                                json_mode=True, timeout=_CALL_TIMEOUT, use_cache=False,
+                                                purpose=metering.ANSWER_KEYS)
             return result.text if result else None
 
     existing = (await db.execute(

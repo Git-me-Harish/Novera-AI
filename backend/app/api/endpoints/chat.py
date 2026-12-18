@@ -397,7 +397,8 @@ async def transcribe_question(
     try:
         chain = await chat_chain_for(db, current_user.organization_id)
         text = await transcribe(data, "audio/wav" if mime in {"audio/x-wav", "audio/wave"} else mime,
-                                chain.clients, language=language)
+                                chain.clients, language=language,
+                                organization_id=current_user.organization_id)
     except (TranscriptionUnavailable, ProviderNotConfigured):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Voice input is not available right now")
     return Transcript(text=text)

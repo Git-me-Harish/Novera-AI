@@ -82,6 +82,22 @@ class RedisManager:
         self._client: Any = None
         self._fallback = InMemoryFallback()
         self._use_fallback = True
+        self._last_reconnect = 0.0
+
+    async def reconnect(self, url: str, every_seconds: float = 10.0) -> bool:
+        """Try to connect again after a failed start, at most once per ``every_seconds``.
+
+        Used by the parts that refuse to run without Redis (the limiter on
+        costly requests), so they recover without a restart. True when connected.
+        """
+        if not self._use_fallback:
+            return True
+        now = time.monotonic()
+        if now - self._last_reconnect < every_seconds:
+            return False
+        self._last_reconnect = now
+        await self.init(url)
+        return not self._use_fallback
 
     async def init(self, url: str) -> None:
         """

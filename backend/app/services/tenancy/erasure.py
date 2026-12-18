@@ -8,7 +8,7 @@ from them:
   and any export still being sent;
 * Redis: every key under the organization's prefixes (cached answers,
   query embeddings, conversation context, starter questions, rate limits,
-  export limits);
+  answers in preparation, settings change counter, export limits);
 * document jobs: queued, retrying and dead-lettered.
 
 ``residue`` then looks again, independently: every table with an
@@ -49,6 +49,8 @@ TENANT_KEY_PATTERNS = (
     "rl_fw:org:{org}:*",
     "org_day:{org}:*",
     "export:{org}:*",
+    "inflight:{org}:*",
+    "org_cfg:{org}:*",
 )
 # Columns that tie a row to an organization. The platform audit log's
 # ``subject_organization_id`` is left out on purpose: it is the tombstone.
@@ -105,6 +107,11 @@ async def sweep(organization_id: Any, *, document_files: Iterable[Path], brandin
         removed["jobs_removed"] = await document_job_queue.purge_organization(organization_id, document_ids)
     except Exception as exc:
         errors.append(f"jobs: {type(exc).__name__}")
+    # Usage counted but not yet written (other processes drop theirs when
+    # the write finds the organization gone).
+    from app.services.tenancy import metering
+
+    metering.forget(organization_id)
 
     for error in errors:
         logger.error(f"Deleting organization {organization_id}: could not remove everything ({error})")

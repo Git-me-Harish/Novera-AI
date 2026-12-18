@@ -2,7 +2,7 @@
 Intelligent chunk title generation service.
 Uses the configured utility chat model (any provider) to title chunks.
 """
-from typing import Optional, List
+from typing import Any, List, Optional
 from loguru import logger
 import asyncio
 
@@ -18,12 +18,13 @@ class TitleGeneratorService:
     def __init__(self):
         logger.info("Title generation service ready (utility chat model)")
 
-    async def _complete_title(self, prompt: str) -> Optional[str]:
+    async def _complete_title(self, prompt: str, organization_id: Any = None) -> Optional[str]:
         from app.services.ai.registry import utility_chain
         from app.services.generation.llm_service import llm_service
 
+        # The organization's chain: its cache entries and its usage meter.
         result = await llm_service.complete(
-            prompt, chain=utility_chain(), temperature=0.3, max_tokens=50, timeout=15.0
+            prompt, chain=utility_chain(organization_id), temperature=0.3, max_tokens=50, timeout=15.0
         )
         return result.text if result is not None else None
 
@@ -33,7 +34,9 @@ class TitleGeneratorService:
         chunk_type: str,
         section_title: Optional[str] = None,
         page_numbers: Optional[List[int]] = None,
-        chunk_index: Optional[int] = None
+        chunk_index: Optional[int] = None,
+        *,
+        organization_id: Any = None,
     ) -> str:
         """
         Generate a concise, meaningful title for a chunk.
@@ -54,17 +57,18 @@ class TitleGeneratorService:
         
         if chunk_type == 'table':
             # Try to extract table context
-            table_title = await self._generate_table_title(content, section_title)
+            table_title = await self._generate_table_title(content, section_title, organization_id)
             return table_title
         
         # For regular text chunks
-        return await self._generate_text_title(content, section_title, chunk_index)
+        return await self._generate_text_title(content, section_title, chunk_index, organization_id)
     
     async def _generate_text_title(
         self,
         content: str,
         section_title: Optional[str],
-        chunk_index: Optional[int]
+        chunk_index: Optional[int],
+        organization_id: Any = None,
     ) -> str:
         """Generate title for text chunk."""
         # Truncate content for prompt (use first 500 chars)
@@ -94,7 +98,7 @@ TITLE:"""
         
         try:
             
-            title_text = await self._complete_title(prompt)
+            title_text = await self._complete_title(prompt, organization_id)
             
             # Use safe text extraction
             
@@ -128,7 +132,8 @@ TITLE:"""
     async def _generate_table_title(
         self,
         content: str,
-        section_title: Optional[str]
+        section_title: Optional[str],
+        organization_id: Any = None,
     ) -> str:
         """Generate title for table chunk."""
         # Extract first few lines of table
@@ -156,7 +161,7 @@ TITLE:"""
         
         try:
             
-            title_text = await self._complete_title(prompt)
+            title_text = await self._complete_title(prompt, organization_id)
             
             # Use safe text extraction
             

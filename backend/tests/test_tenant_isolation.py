@@ -161,7 +161,7 @@ def _block_ai_providers(monkeypatch) -> None:
         if "complete" in vars(cls):
             monkeypatch.setattr(cls, "complete", _refuse)
 
-    async def _embed(texts, _task):
+    async def _embed(texts, _task, _organization_id=None):
         return [canary.embedding_towards_everyone() for _ in texts]
     monkeypatch.setattr(embedding_service, "_embed", _embed)
 

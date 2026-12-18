@@ -20,6 +20,7 @@ from app.core.config import settings
 from app.services.ai import registry
 from app.services.ai.catalog import provider_info
 from app.services.ai.types import ProviderError, ProviderNotConfigured
+from app.services.tenancy import metering
 
 
 def chunk_embedding_text(
@@ -99,13 +100,21 @@ class EmbeddingService:
     # the request for the client's 60 s default (twice, with the retry).
     _TIMEOUT_SECONDS = {"document": 120.0, "query": 10.0}
 
-    async def _embed(self, texts: list[str], task: str) -> list[list[float]]:
+    async def _embed(self, texts: list[str], task: str, organization_id: Any = None) -> list[list[float]]:
+        """Vectors for ``texts``; the call is metered to ``organization_id`` when given."""
         attempts = self._ATTEMPTS.get(task, 1)
         for attempt in range(1, attempts + 1):
             try:
-                return await registry.embedding_client().embed(
+                client = registry.embedding_client()
+                vectors = await client.embed(
                     texts, task=task, timeout=self._TIMEOUT_SECONDS.get(task, 60.0)
                 )
+                metering.record_model_call(
+                    organization_id,
+                    metering.QUERY_EMBEDDINGS if task == "query" else metering.DOCUMENT_EMBEDDINGS,
+                    client.label, prompt_tokens=metering.estimated_tokens(texts),
+                )
+                return vectors
             except ProviderNotConfigured:
                 raise
             except ProviderError as exc:
@@ -141,7 +150,7 @@ class EmbeddingService:
         except Exception as exc:
             logger.debug(f"Query embedding cache lookup skipped: {type(exc).__name__}")
 
-        embedding = (await self._embed([f"{self._query_prefix()}{query}"], "query"))[0]
+        embedding = (await self._embed([f"{self._query_prefix()}{query}"], "query", organization_id))[0]
         try:
             from app.core.redis_manager import redis_manager
 
@@ -162,19 +171,19 @@ class EmbeddingService:
             f"{self.provider}:{self.model_name}:{self.dimensions}:{query_hash}"
         )
 
-    async def generate_embedding(self, text: str) -> list[float]:
+    async def generate_embedding(self, text: str, *, organization_id: Any = None) -> list[float]:
         """Embed a single document chunk."""
-        return (await self._embed([text], "document"))[0]
+        return (await self._embed([text], "document", organization_id))[0]
 
     async def generate_embeddings_batch(
-        self, texts: list[str], show_progress: bool = False
+        self, texts: list[str], show_progress: bool = False, *, organization_id: Any = None
     ) -> list[list[float]]:
         """Embed many document chunks; returns exactly one vector per text."""
         if not texts:
             return []
         if show_progress:
             logger.info(f"Embedding {len(texts)} texts with {self.provider}:{self.model_name}")
-        return await self._embed(texts, "document")
+        return await self._embed(texts, "document", organization_id)
 
     def enhance_text_for_embedding(
         self, text: str, context: Optional[dict[str, Any]] = None
@@ -189,7 +198,7 @@ class EmbeddingService:
         )
 
     async def embed_chunks_with_context(
-        self, chunks: list[dict], document_title: Optional[str] = None
+        self, chunks: list[dict], document_title: Optional[str] = None, *, organization_id: Any = None
     ) -> list[dict]:
         texts = [
             self.enhance_text_for_embedding(
@@ -203,7 +212,8 @@ class EmbeddingService:
             )
             for chunk in chunks
         ]
-        embeddings = await self.generate_embeddings_batch(texts, show_progress=True)
+        embeddings = await self.generate_embeddings_batch(texts, show_progress=True,
+                                                          organization_id=organization_id)
         if len(embeddings) != len(chunks):
             # zip() would silently attach vectors to the wrong chunks.
             raise RuntimeError(
