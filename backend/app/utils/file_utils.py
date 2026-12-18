@@ -5,12 +5,14 @@ Handles file operations, validation, and hash generation.
 import hashlib
 import mimetypes
 import os
+import uuid
 from pathlib import Path
 from typing import Optional, Tuple
 from fastapi import UploadFile, HTTPException
 from loguru import logger
 
 from app.core.config import settings
+from app.services import storage
 
 
 class FileValidator:
@@ -71,144 +73,72 @@ class FileValidator:
 
 
 class FileHandler:
-    """Handles file storage, retrieval, and cleanup operations."""
-    
-    def __init__(self):
-        self.upload_dir = Path(settings.upload_dir)
-        self.processed_dir = Path(settings.processed_dir)
-        
-        # Ensure directories exist
-        self.upload_dir.mkdir(parents=True, exist_ok=True)
-        self.processed_dir.mkdir(parents=True, exist_ok=True)
-    
+    """Stores uploaded documents in their organization's folder (``app.services.storage``)."""
+
     @staticmethod
     def calculate_file_hash(file_path: Path) -> str:
-        """
-        Calculate SHA256 hash of file for deduplication.
-        
-        Args:
-            file_path: Path to file
-            
-        Returns:
-            Hex string of file hash
-        """
+        """SHA-256 of a file, read in chunks, for deduplication and integrity checks."""
         sha256_hash = hashlib.sha256()
-        
         with open(file_path, "rb") as f:
-            # Read file in chunks to handle large files
-            for byte_block in iter(lambda: f.read(4096), b""):
+            for byte_block in iter(lambda: f.read(65536), b""):
                 sha256_hash.update(byte_block)
-        
         return sha256_hash.hexdigest()
-    
-    async def save_upload_file(
-        self, 
-        file: UploadFile, 
-        user_id: str,
-        preserve_filename: bool = False
-    ) -> Tuple[Path, str, int]:
-        """
-        Save uploaded file to disk.
-        
-        Args:
-            file: FastAPI UploadFile
-            user_id: ID of user uploading file
-            preserve_filename: Whether to keep original filename
-            
+
+    async def save_upload_file(self, file: UploadFile, organization_id) -> Tuple[Path, str, int]:
+        """Write an upload into the organization's incoming folder and hash it.
+
+        The document's id comes from that hash, so the file is moved to its
+        own folder with ``place`` once the id is known.
+
         Returns:
-            Tuple of (file_path, file_hash, file_size)
+            Tuple of (incoming path, sha256 hex, size in bytes)
         """
+        incoming = storage.incoming_dir(organization_id)
+        file_path = incoming / f"{uuid.uuid4().hex}{Path(file.filename or '').suffix.lower()[:11]}"
         try:
-            # Generate unique filename
-            original_filename = file.filename
-            file_ext = Path(original_filename).suffix.lower()
-            
-            if preserve_filename:
-                # Sanitize filename
-                safe_filename = self._sanitize_filename(original_filename)
-                final_filename = safe_filename
-            else:
-                # Generate unique filename with timestamp
-                import uuid
-                from datetime import datetime, timezone
-                timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-                unique_id = str(uuid.uuid4())[:8]
-                final_filename = f"{timestamp}_{unique_id}{file_ext}"
-            
-            # Create user-specific subdirectory
-            user_upload_dir = self.upload_dir / user_id
-            user_upload_dir.mkdir(parents=True, exist_ok=True)
-            
-            file_path = user_upload_dir / final_filename
-            
-            # Save file in chunks
+            incoming.mkdir(parents=True, exist_ok=True)
             file_size = 0
             with open(file_path, "wb") as buffer:
-                while chunk := await file.read(8192):  # 8KB chunks
+                while chunk := await file.read(65536):
                     buffer.write(chunk)
                     file_size += len(chunk)
-            
-            # Calculate file hash
             file_hash = self.calculate_file_hash(file_path)
-            
-            logger.info(f"File saved: {file_path} (hash: {file_hash[:16]}..., size: {file_size} bytes)")
-            
-            return file_path, file_hash, file_size
-            
         except Exception as e:
-            logger.error(f"Error saving file: {str(e)}")
-            raise HTTPException(status_code=500, detail=f"Failed to save file: {str(e)}")
-    
+            storage.remove_file(file_path)
+            logger.error(f"Error saving upload for organization {organization_id}: {type(e).__name__}")
+            raise HTTPException(status_code=500, detail="Failed to save file")
+        logger.info(f"Upload stored for organization {organization_id} (hash {file_hash[:16]}..., {file_size} bytes)")
+        return file_path, file_hash, file_size
+
+    @staticmethod
+    def place(incoming: Path, organization_id, document_id, filename: str) -> Path:
+        """Move an incoming upload into its document's own folder."""
+        target = storage.document_file(organization_id, document_id, filename)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(incoming, target)
+        return target
+
     @staticmethod
     def _sanitize_filename(filename: str) -> str:
-        """
-        Sanitize filename to prevent directory traversal and other attacks.
-        
-        Args:
-            filename: Original filename
-            
-        Returns:
-            Sanitized filename
-        """
-        # Remove path components
-        filename = os.path.basename(filename)
-        
-        # Replace dangerous characters
-        dangerous_chars = ['/', '\\', '..', '\x00']
-        for char in dangerous_chars:
+        """A bare file name that cannot climb out of a folder."""
+        filename = os.path.basename(filename or "")
+        for char in ['/', '\\', '..', '\x00']:
             filename = filename.replace(char, '_')
-        
-        # Limit length
         if len(filename) > 255:
             name, ext = os.path.splitext(filename)
             filename = name[:250] + ext
-        
-        return filename
-    
-    def delete_file(self, file_path: Path) -> bool:
-        """
-        Delete file from disk.
-        
-        Args:
-            file_path: Path to file
-            
-        Returns:
-            True if deleted successfully
-        """
-        try:
-            if file_path.exists():
-                file_path.unlink()
-                logger.info(f"File deleted: {file_path}")
-                return True
-            else:
-                logger.warning(f"File not found for deletion: {file_path}")
-                return False
-        except Exception as e:
-            logger.error(f"Error deleting file {file_path}: {str(e)}")
-            return False
-    
-    def get_file_size_mb(self, file_path: Path) -> float:
-        """Get file size in MB."""
+        return filename or "file"
+
+    @staticmethod
+    def delete_file(file_path: Path) -> bool:
+        """Delete a stored document file and any folders it leaves empty."""
+        removed = storage.remove_file(file_path)
+        if not removed:
+            logger.warning(f"File not found for deletion: {Path(file_path).name}")
+        return removed
+
+    @staticmethod
+    def get_file_size_mb(file_path: Path) -> float:
         if file_path.exists():
             return file_path.stat().st_size / (1024 * 1024)
         return 0.0

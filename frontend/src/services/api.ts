@@ -1390,6 +1390,29 @@ class APIService {
     return response.data;
   }
 
+  /**
+   * Download everything the organization has stored, as one ZIP file. Owner
+   * only; one at a time and a few a day (the server says which, if refused).
+   */
+  async downloadOrganizationExport(): Promise<string> {
+    try {
+      const response = await client.post('/organization/export', null, { responseType: 'blob', timeout: 15 * 60_000 });
+      const filename = downloadFilename(response.headers['content-disposition'], 'novera-export.zip');
+      saveBlob(response.data as Blob, filename);
+      return filename;
+    } catch (error) {
+      // A refusal arrives as a Blob too; read it so errorMessage can show the reason.
+      if (axios.isAxiosError(error) && error.response?.data instanceof Blob) {
+        try {
+          error.response.data = JSON.parse(await error.response.data.text());
+        } catch {
+          /* not JSON: keep the generic message */
+        }
+      }
+      throw error;
+    }
+  }
+
   async getAuditLog(params: {
     action?: string;
     actor_user_id?: string;

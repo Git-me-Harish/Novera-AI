@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { Activity, Bot, Building2, ChevronsLeft, ChevronsRight, ClipboardCheck, FileText, History, LayoutGrid, Library, LifeBuoy, LogOut, Menu as MenuIcon, MessageSquare, Monitor, Moon, Palette, Pin, Plus, ScrollText, Search, Sun, User, Users, X } from 'lucide-react';
+import { Activity, Bot, Building2, ChevronsLeft, ChevronsRight, ClipboardCheck, Download, FileText, History, LayoutGrid, Library, LifeBuoy, LogOut, Menu as MenuIcon, MessageSquare, Monitor, Moon, Palette, Pin, Plus, ScrollText, Search, Sun, User, Users, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useAppearance, type ModePreference } from '../contexts/AppearanceContext';
 import { useConversation } from '../contexts/ConversationContext';
@@ -37,6 +37,7 @@ const ADMIN_NAV: NavEntry[] = [
   { to: '/admin/evaluation', label: 'Answer quality', icon: <ClipboardCheck className="h-[18px] w-[18px]" />, permission: 'evaluation.read' },
   { to: '/admin/customization', label: 'Customization', icon: <Palette className="h-[18px] w-[18px]" />, permission: 'settings.branding.read' },
   { to: '/admin/support', label: 'Support access', icon: <LifeBuoy className="h-[18px] w-[18px]" />, permission: 'support.approve' },
+  { to: '/admin/data', label: 'Your data', icon: <Download className="h-[18px] w-[18px]" />, permission: 'organization.export' },
 ];
 
 const COLLAPSE_KEY = 'novera:sidebar-collapsed';

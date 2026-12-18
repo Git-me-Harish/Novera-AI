@@ -35,7 +35,7 @@ from app.api.dependencies.authorization import tenant_of
 from app.api.dependencies.auth import get_current_admin_user
 from app.core.principal import Principal
 from app.db.session import get_db
-from app.models.document import Chunk, Document
+from app.models.document import Chunk, Document, ChunkEditHistory
 from app.models.user import User
 from app.services.knowledge.access import base_in_organization, general_base
 from app.services.tenancy import audit
@@ -142,7 +142,7 @@ async def upload_document(
 
     try:
         file_path, file_hash, file_size = await file_handler.save_upload_file(
-            file, str(current_user.id)
+            file, current_user.organization_id
         )
         
         document_id = stable_document_id(
@@ -186,6 +186,7 @@ async def upload_document(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=exc.as_detail())
 
     try:
+        file_path = file_handler.place(file_path, current_user.organization_id, document_id, file.filename)
         document = Document(
             id=document_id,
             filename=file.filename,
@@ -274,6 +275,7 @@ async def upload_multiple_documents(
     succeeded = failed = duplicates = 0
 
     for file in files:
+        file_path, saved = None, False
         try:
             is_valid, error_message = FileValidator.validate_file(file)
             if not is_valid:
@@ -287,7 +289,7 @@ async def upload_multiple_documents(
                 continue
 
             file_path, file_hash, file_size = await file_handler.save_upload_file(
-                file, str(actor.id)
+                file, actor.organization_id
             )
 
             document_id = stable_document_id(
@@ -333,6 +335,7 @@ async def upload_multiple_documents(
                 failed += 1
                 continue
 
+            file_path = file_handler.place(file_path, actor.organization_id, document_id, file.filename)
             document = Document(
                 id=document_id,
                 filename=file.filename,
@@ -360,6 +363,7 @@ async def upload_multiple_documents(
                                   "knowledge_base_id": str(base_id)},
                          request=http_request)
             await db.commit()
+            saved = True
             await db.refresh(document)
 
             try:
@@ -393,6 +397,8 @@ async def upload_multiple_documents(
             logger.error(f"Error processing file {file.filename}: {e}")
             # Release the session (and any quota lock) before the next file.
             await db.rollback()
+            if file_path is not None and not saved:
+                file_handler.delete_file(file_path)
             results.append(MultiUploadResult(
                 filename=file.filename or "unknown",
                 status="failed",
@@ -512,6 +518,8 @@ async def delete_document(
         raise HTTPException(status_code=404, detail="Document not found or access denied")
 
     file_path = Path(document.file_path)
+    # Edit history holds chunk text and has no foreign key to cascade from.
+    await db.execute(delete(ChunkEditHistory).where(ChunkEditHistory.document_id == document_id))
     await db.execute(delete(Chunk).where(Chunk.document_id == document_id))
     audit.record(db, Action.DOCUMENT_DELETED, actor=current_user, organization_id=document.organization_id,
                  target_type="document", target_id=document_id, details={"filename": document.filename},

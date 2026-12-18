@@ -37,6 +37,7 @@ const PlatformAuditPage = lazy(() => import('./pages/platform/PlatformAuditPage'
 const PlatformSupportPage = lazy(() => import('./pages/platform/SupportPage'));
 const SupportAccessPage = lazy(() => import('./pages/admin/SupportAccessPage'));
 const KnowledgeAccessPage = lazy(() => import('./pages/admin/KnowledgeAccessPage'));
+const DataExportPage = lazy(() => import('./pages/admin/DataExportPage'));
 
 const admin = (page: JSX.Element) => <ProtectedRoute adminOnly>{page}</ProtectedRoute>;
 const needs = (permission: string, page: JSX.Element) => <PlatformPermission permission={permission}>{page}</PlatformPermission>;
@@ -102,6 +103,7 @@ function AppRoutes() {
                       <Route path="/admin/evaluation" element={admin(<EvaluationPage />)} />
                       <Route path="/admin/evaluation/:setId" element={admin(<EvalSetPage />)} />
                       <Route path="/admin/support" element={admin(<SupportAccessPage />)} />
+                      <Route path="/admin/data" element={admin(<DataExportPage />)} />
                       {/* Old bookmarks */}
                       <Route path="/admin/branding" element={<Navigate to="/admin/customization" replace />} />
                       <Route path="/admin/users" element={<Navigate to="/admin/members" replace />} />

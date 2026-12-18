@@ -2,12 +2,15 @@
 
 Suspension is reversible and keeps all data; every member is locked out at
 the auth layer immediately. Deletion is permanent, only allowed for a
-suspended organization, and removes every row and every stored file.
+suspended organization, and removes every row, every stored file, every
+cached copy and every queued job, then checks that nothing is left
+(``app.services.tenancy.erasure``).
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Optional
 
 from loguru import logger
@@ -16,12 +19,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 
 from app.db.row_security import system_scope
-from app.models.document import Chunk, Document
+from app.models.customization import OrganizationCustomization
+from app.models.document import Chunk, ChunkEditHistory, Document
 from app.models.organization import Organization
 from app.core.principal import Principal
 from app.models.tenancy import OrganizationMembership
 from app.models.user import RefreshToken, User
-from app.services.tenancy import audit, memberships
+from app.services import storage
+from app.services.tenancy import audit, erasure, memberships
 from app.services.tenancy.audit import Action
 
 
@@ -78,7 +83,7 @@ async def reactivate(db: AsyncSession, org: Organization, *, actor: Principal,
 
 
 async def delete_permanently(db: AsyncSession, org: Organization, *, actor: Principal, confirm_name: str,
-                             request: Optional[Request] = None) -> dict[str, int]:
+                             request: Optional[Request] = None) -> dict[str, Any]:
     """Remove the organization, its documents, chunks, conversations, files and memberships.
 
     Accounts whose only organization this was are deleted with it; people
@@ -97,9 +102,19 @@ async def delete_permanently(db: AsyncSession, org: Organization, *, actor: Prin
         )).all()
         doc_ids = [doc_id for doc_id, _ in documents]
         file_paths = [Path(path) for _, path in documents if path]
+        # Columns only: a loaded customization object would make the ORM null
+        # its organization id on delete instead of letting the database cascade.
+        branding = (await db.execute(
+            select(OrganizationCustomization.logo_url, OrganizationCustomization.logo_dark_url,
+                   OrganizationCustomization.favicon_url, OrganizationCustomization.custom_settings)
+            .where(OrganizationCustomization.organization_id == org.id)
+        )).one_or_none()
+        branding_urls = storage.branding_urls(SimpleNamespace(**branding._mapping) if branding else None)
         # Bulk deletes in dependency order; conversations, invitations,
         # customization and the org's own audit rows cascade from organizations.
         if doc_ids:
+            # Edit history holds chunk text and has no foreign key to cascade from.
+            await db.execute(delete(ChunkEditHistory).where(ChunkEditHistory.document_id.in_(doc_ids)))
             await db.execute(delete(Chunk).where(Chunk.document_id.in_(doc_ids)))
             await db.execute(delete(Document).where(Document.id.in_(doc_ids)))
     member_ids = [uid for (uid,) in (await db.execute(memberships.sole_members(org.id))).all()]
@@ -122,15 +137,13 @@ async def delete_permanently(db: AsyncSession, org: Organization, *, actor: Prin
     await db.commit()
     _invalidate_caches(org_id)
 
-    removed_files = 0
-    for path in file_paths:
-        try:
-            if path.exists():
-                path.unlink()
-                removed_files += 1
-            if path.parent.exists() and not any(path.parent.iterdir()):
-                path.parent.rmdir()
-        except OSError as exc:
-            logger.error(f"Could not remove {path.name} of deleted org {org_id}: {type(exc).__name__}")
-    logger.warning(f"Organization {org_id} permanently deleted by {actor.id}")
-    return {"users": len(member_ids), "documents": len(doc_ids), "files_removed": removed_files}
+    swept = await erasure.sweep(org_id, document_files=file_paths, branding_urls=branding_urls,
+                                document_ids=doc_ids)
+    left = await erasure.residue(org_id, document_files=file_paths, document_ids=doc_ids)
+    if erasure.is_clean(left):
+        logger.warning(f"Organization {org_id} permanently deleted by {actor.id}; nothing left behind")
+    else:
+        logger.error(f"Organization {org_id} deleted by {actor.id} but data was left behind: {left}")
+    return {"users": len(member_ids), "documents": len(doc_ids), "files_removed": swept["files_removed"],
+            "redis_keys_removed": swept["redis_keys_removed"], "jobs_removed": swept["jobs_removed"],
+            "residue": left}

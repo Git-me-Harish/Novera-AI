@@ -65,6 +65,7 @@ class Action:
     ORG_LIMITS_CHANGED = "organization.limits_changed"
     ORG_OWNER_APPOINTED = "organization.owner_appointed"
     ORG_OWNER_REMOVED = "organization.owner_removed"
+    ORG_EXPORTED = "organization.exported"
     PLATFORM_ROLES_CHANGED = "platform.roles_changed"
     PLATFORM_STAFF_DEACTIVATED = "platform.staff_deactivated"
     PLATFORM_STAFF_REACTIVATED = "platform.staff_reactivated"

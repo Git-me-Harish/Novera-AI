@@ -37,6 +37,7 @@ export const ACTIONS: Record<string, string> = {
   'organization.owner_appointed': 'Appointed an owner',
   'organization.owner_removed': 'Removed an owner',
   'organization.branding_updated': 'Changed branding',
+  'organization.exported': 'Exported organization data',
   'platform.roles_changed': 'Changed platform roles',
   'platform.staff_deactivated': 'Deactivated staff',
   'platform.staff_reactivated': 'Reactivated staff',

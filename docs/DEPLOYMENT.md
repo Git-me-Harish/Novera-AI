@@ -98,6 +98,8 @@ storage (S3/R2) removes both limits: the worker then becomes its own service
 - Invite a member and sign in as them. Documents is not in the menu, and
   answers show no citations.
 - Try voice input in the browser.
+- As the owner, download **Administration → Your data** and open the ZIP:
+  `manifest.json` lists the uploaded PDF.
 
 ### Platform accounts and the console
 
@@ -333,6 +335,110 @@ cd /app && alembic downgrade 20261214_hashed_tokens
   suspended (that document is marked failed, so it can be reprocessed
   after reactivation). Dropped jobs are counted under `dropped` in the
   detailed health check.
+
+### Stored files
+
+Each organization's files live in its own folder on the disk:
+
+| What | Where |
+|---|---|
+| Documents | `/app/data/uploads/<organization id>/<document id>/source.<ext>` |
+| Logos and the sign-in image (public) | `/app/data/uploads/branding/<organization id>/…` |
+| Uploads being checked, exports being sent | `/app/data/uploads/<organization id>/.incoming/`, `/app/data/exports/` (left-overs older than a day are removed at start-up) |
+
+Files uploaded before this release are still in the old places
+(`uploads/<user id>/…` and `uploads/branding/<organization id>_…`). The app
+reads both, because each row records its file's full path. Move them once
+after deploying, from the service's **Shell** tab. The disk needs room for
+a second copy of the old files until the last step (`du -sh
+/app/data/uploads` and `df -h /app/data`).
+
+```bash
+cd /app
+run() { HOME=/app setpriv --reuid=novera --regid=novera --init-groups python -m scripts.move_tenant_files "$@"; }
+run            # 1. dry run: lists every file that would move, changes nothing
+run copy       # 2. copies each file, checks it, then points its row at the copy
+run cleanup    # 3. deletes the old files (refused unless step 2 reported no mismatches)
+```
+
+- Run it as `novera` (as above), not as root, so the app can still delete
+  the files later.
+- **copy** never deletes anything. A **mismatch** means a stored file no
+  longer matches the hash recorded when it was uploaded. Its row is left
+  pointing at the old file and **cleanup** refuses to run. Look at the listed
+  document (open it in the app; re-upload it if it is damaged), then run
+  **copy** again.
+- "Cannot move" lines name files that are missing, or stored outside the
+  upload folder. Nothing is done to them.
+- Between **copy** and **cleanup**, open a few documents and check that the
+  logos still show. Each run writes a manifest (ids and paths only) to
+  `/app/data/file-moves/`. Running a step again is safe.
+
+### Deleting an organization
+
+Platform staff delete a suspended organization from the console. The
+deletion removes, in this order:
+
+1. **Rows**, in one transaction: documents, chunks, chunk edit history,
+   conversations, members' accounts that belong nowhere else, knowledge
+   bases, answer keys, invitations, branding and the organization's own
+   audit log.
+2. **Everything outside the database**, after the commit: its files in both
+   layouts, its logos, any export still being sent, every Redis key under
+   its prefixes (`llm_cache:`, `embedding_cache:query:`, `ctx:`,
+   `starters:v1:`, `rl_sw:org:`, `rl_fw:org:`, `org_day:`, `export:`, each
+   followed by the organization id), and its queued, retrying and
+   dead-lettered document jobs.
+3. **A residue check**: every table with an organization or document column,
+   the disk, Redis and the job streams are searched again. The result is
+   returned to the console as `residue`, and anything found is logged as an
+   error.
+
+The platform audit log keeps one record of the deletion (who, when, the
+organization's name and counts). It holds no customer content.
+
+### Exporting an organization's data
+
+An organization's owner downloads everything it keeps from **Administration
+→ Your data**, as one ZIP file:
+
+- the original files and document details;
+- conversations with their messages;
+- members and invitations;
+- knowledge bases, groups and grants;
+- answer keys;
+- branding;
+- the audit log;
+- a manifest with every file's SHA-256.
+
+Passwords, tokens, AI provider keys and embeddings are never included.
+Platform staff cannot export, not even in a support session.
+
+One export runs at a time per organization, at most five a day. Each one is
+recorded in the organization's audit log. The archive is built in
+`/app/data/exports/` and deleted once sent. A large library can take a few
+minutes, so the disk needs free space for one archive the size of the
+organization's documents.
+
+### Backups
+
+| What | Backed up by | Notes |
+|---|---|---|
+| PostgreSQL (`novera-db`) | Render, on paid plans | Check the plan's recovery window in the database's dashboard. This holds every row: documents' text and details, conversations, members, settings, audit logs. |
+| Disk (`novera-data`) | Render's disk snapshots | The original uploaded files and logos. Restoring a snapshot replaces the whole disk. |
+| Redis (`novera-redis`) | Not needed | Caches, rate limits and the job queue. If it is lost, caches rebuild themselves; documents that were queued stay *Pending* and are reprocessed from the Documents page. |
+
+- **Restore both together.** A database restored without the disk (or the
+  reverse) leaves rows pointing at files that are not there. Restore both
+  to the same point in time, then run `python -m scripts.move_tenant_files`
+  (the dry run) to list any missing files.
+- **Backups outlive deletions.** An organization deleted today is still in
+  older backups until they age out. After restoring a backup, delete again
+  every organization deleted since that backup was taken. The platform audit
+  log lists them (`organization.deleted`). Restored data also needs a new
+  residue check.
+- **Practise a restore** into a staging database before you need one, and
+  write down how long it took.
 
 ### Tenancy inventory (read-only, before any tenancy migration)
 

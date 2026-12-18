@@ -400,7 +400,10 @@ async def test_permanent_delete_requires_suspension_and_removes_files(world, htt
     assert (await http.request("DELETE", url, headers=root, json={"confirm_name": "wrong"})).status_code == 409
     done = await http.request("DELETE", url, headers=root, json={"confirm_name": victim.name})
     assert done.status_code == 200, done.text
-    assert done.json()["removed"] == {"users": 1, "documents": 1, "files_removed": 1}
+    removed = done.json()["removed"]
+    assert {k: removed[k] for k in ("users", "documents", "files_removed")} == {"users": 1, "documents": 1,
+                                                                                 "files_removed": 1}
+    assert removed["residue"]["database_rows"] == 0 and removed["residue"]["errors"] == []
     assert not stored.exists(), "customer files must be removed, not orphaned"
     async with direct_session() as db:
         assert (await db.execute(select(User).where(User.id == owner.id))).scalar_one_or_none() is None

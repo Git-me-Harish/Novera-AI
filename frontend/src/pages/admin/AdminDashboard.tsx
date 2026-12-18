@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Activity, ArrowRight, Bot, LifeBuoy, Palette, ScrollText, Users } from 'lucide-react';
+import { Activity, ArrowRight, Bot, Download, LifeBuoy, Palette, ScrollText, Users } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import api, { errorMessage, type AuditEvent, type OrganizationUsage } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
@@ -22,6 +22,7 @@ const SECTIONS: { to: string; title: string; text: string; icon: ReactNode; perm
   { to: '/admin/usage', title: 'Usage & limits', text: 'Plan limits and request rates.', icon: <Activity className="h-5 w-5" />, permission: 'usage.read' },
   { to: '/admin/audit', title: 'Audit log', text: 'Every sign-in, change and upload.', icon: <ScrollText className="h-5 w-5" />, permission: 'audit.read' },
   { to: '/admin/support', title: 'Support access', text: 'Approve, limit and revoke Novera support.', icon: <LifeBuoy className="h-5 w-5" />, permission: 'support.approve' },
+  { to: '/admin/data', title: 'Your data', text: 'Download a copy of everything your organization keeps here.', icon: <Download className="h-5 w-5" />, permission: 'organization.export' },
 ];
 
 /** A headline figure on the feature band. */
@@ -37,6 +38,7 @@ function Figure({ label, value, hint }: { label: string; value: ReactNode; hint?
 
 const ACTION_LABEL: Record<string, string> = {
   'organization.branding_updated': 'updated the customization',
+  'organization.exported': 'exported the organization’s data',
   'document.uploaded': 'uploaded a document',
   'document.deleted': 'deleted a document',
   'auth.login_failed': 'failed to sign in',

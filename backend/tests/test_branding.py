@@ -9,6 +9,8 @@ from fastapi import HTTPException
 from starlette.datastructures import Headers, UploadFile
 
 from app.api.endpoints import customization
+from app.core.config import settings
+from app.services import storage
 from app.main import app
 
 
@@ -67,23 +69,26 @@ def test_disguised_or_unsupported_files_are_refused(name, data):
 
 
 async def test_uploaded_name_cannot_escape_the_branding_folder(tmp_path, monkeypatch):
-    monkeypatch.setattr(customization, "UPLOAD_DIR", tmp_path)
-    url = await customization.save_uploaded_file(_upload("x.png", b"\x89PNG\r\n\x1a\n"), uuid4(), "light")
-    saved = list(tmp_path.iterdir())
-    assert len(saved) == 1 and url == f"/uploads/branding/{saved[0].name}"
+    monkeypatch.setattr(settings, "upload_dir", str(tmp_path / "uploads"))
+    org = uuid4()
+    url = await customization.save_uploaded_file(_upload("x.png", b"\x89PNG\r\n\x1a\n"), org, "light")
+    folder = tmp_path / "uploads" / "branding" / str(org)
+    saved = list(folder.iterdir())
+    assert len(saved) == 1 and url == f"/uploads/branding/{org}/{saved[0].name}"
     assert "/" not in saved[0].name and ".." not in saved[0].name
 
 
 async def test_branding_assets_are_served_sandboxed():
-    folder = Path(customization.UPLOAD_DIR)
+    folder = storage.branding_root() / str(uuid4())
     folder.mkdir(parents=True, exist_ok=True)
     asset = folder / f"test-{uuid4().hex}.svg"
     asset.write_bytes(b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
-            response = await client.get(f"/uploads/branding/{asset.name}")
+            response = await client.get(f"/uploads/branding/{folder.name}/{asset.name}")
         assert response.status_code == 200
         assert "sandbox" in response.headers["content-security-policy"]
         assert response.headers["x-content-type-options"] == "nosniff"
     finally:
         asset.unlink(missing_ok=True)
+        folder.rmdir()

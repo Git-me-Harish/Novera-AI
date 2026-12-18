@@ -23,6 +23,7 @@ from app.core.principal import Principal
 from app.models.organization import Organization
 from sqlalchemy import and_
 from app.core.config import settings
+from app.services import storage
 from app.services.tenancy import audit
 from app.services.tenancy.audit import Action
 
@@ -157,9 +158,7 @@ class ThemePreset(BaseModel):
     preview_image: Optional[str] = None
 
 
-# File upload configuration
-UPLOAD_DIR = Path(settings.upload_dir) / "branding"
-UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+# Logos live in each organization's own folder (app.services.storage).
 
 ALLOWED_IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.svg', '.ico', '.webp'}
 MAX_IMAGE_SIZE_MB = 5
@@ -277,20 +276,29 @@ async def save_uploaded_file(file: UploadFile, organization_id: UUID, file_type:
 
     file_ext = Path(file.filename or '').suffix.lower()
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    filename = f"{organization_id}_{file_type}_{timestamp}_{uuid4().hex[:8]}{file_ext}"
-    file_path = UPLOAD_DIR / filename
-    
+    filename = f"{file_type}_{timestamp}_{uuid4().hex[:8]}{file_ext}"
+    folder = storage.branding_dir(organization_id)
+    file_path = folder / filename
+
     try:
+        folder.mkdir(parents=True, exist_ok=True)
         with open(file_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
     except Exception as e:
-        logger.error(f"Failed to save file: {str(e)}")
+        logger.error(f"Failed to save logo for organization {organization_id}: {type(e).__name__}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to save file"
         )
-    
-    return f"/uploads/branding/{filename}"
+
+    return storage.branding_url(organization_id, filename)
+
+
+def remove_branding_file(url: Optional[str], organization_id: UUID) -> None:
+    """Delete one of the organization's own logo files; any other URL is left alone."""
+    path = storage.branding_file(url, organization_id)
+    if path is not None and storage.remove_file(path):
+        logger.info(f"Removed a logo file of organization {organization_id}")
 
 
 async def get_or_create_customization(
@@ -543,6 +551,10 @@ async def update_customization(
     
     update_data = request.dict(exclude_unset=True)
     validate_brand_settings(update_data.get('custom_settings'))
+    image_url = (((update_data.get('custom_settings') or {}).get('theme') or {}).get('sign_in') or {}).get('image_url')
+    if image_url and storage.branding_file(image_url, admin.organization_id) is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "The sign-in image must be one uploaded for this organization")
     
     logger.info(f"Admin {admin.id} updating customization for org {admin.organization_id}")
     
@@ -664,13 +676,7 @@ async def delete_logo(
         logo_url = customization.favicon_url
         customization.favicon_url = None
     
-    if logo_url:
-        file_path = UPLOAD_DIR / Path(logo_url).name
-        if file_path.exists():
-            try:
-                file_path.unlink()
-            except Exception as e:
-                logger.error(f"Failed to delete file: {str(e)}")
+    remove_branding_file(logo_url, admin.organization_id)
     
     customization.updated_at = datetime.now(timezone.utc)
     audit.record(db, Action.BRANDING_UPDATED, actor=admin, target_type="organization",
@@ -712,14 +718,7 @@ async def reset_customization(
     ]
     
     for logo_url in logo_files:
-        if logo_url:
-            file_path = UPLOAD_DIR / Path(logo_url).name
-            if file_path.exists():
-                try:
-                    file_path.unlink()
-                    logger.info(f"Deleted logo file: {file_path}")
-                except Exception as e:
-                    logger.error(f"Failed to delete file {file_path}: {str(e)}")
+        remove_branding_file(logo_url, admin.organization_id)
     
     # Reset ALL fields to defaults
     customization.logo_url = None
