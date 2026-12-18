@@ -34,12 +34,12 @@ class LifecycleError(ValueError):
     pass
 
 
-def _invalidate_caches(organization_id: Any) -> None:
+async def _invalidate_caches(organization_id: Any) -> None:
     from app.services.ai import registry
     from app.services.tenancy import limits
 
-    registry.invalidate_tenant(organization_id)
-    limits.invalidate(organization_id)
+    await registry.invalidate_tenant(organization_id)
+    await limits.invalidate(organization_id)
 
 
 async def suspend(db: AsyncSession, org: Organization, *, actor: Principal, reason: str,
@@ -60,7 +60,7 @@ async def suspend(db: AsyncSession, org: Organization, *, actor: Principal, reas
                  target_type="organization", target_id=org.id, details={"reason": reason},
                  request=request)
     await db.commit()
-    _invalidate_caches(org.id)
+    await _invalidate_caches(org.id)
     logger.warning(f"Organization {org.id} suspended by {actor.id}")
     return org
 
@@ -78,7 +78,7 @@ async def reactivate(db: AsyncSession, org: Organization, *, actor: Principal,
                  target_type="organization", target_id=org.id,
                  details={"previous_reason": previous_reason}, request=request)
     await db.commit()
-    _invalidate_caches(org.id)
+    await _invalidate_caches(org.id)
     return org
 
 
@@ -135,7 +135,7 @@ async def delete_permanently(db: AsyncSession, org: Organization, *, actor: Prin
                           "documents": len(doc_ids)},
                  request=request)
     await db.commit()
-    _invalidate_caches(org_id)
+    await _invalidate_caches(org_id)
 
     swept = await erasure.sweep(org_id, document_files=file_paths, branding_urls=branding_urls,
                                 document_ids=doc_ids)

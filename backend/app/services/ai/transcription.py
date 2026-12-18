@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import base64
 from dataclasses import replace
-from typing import Optional
+from typing import Any, Optional
 
 import httpx
 from loguru import logger
@@ -115,8 +115,12 @@ async def _openai(client: ChatClient, audio: bytes, mime: str, language: Optiona
 
 
 async def transcribe(audio: bytes, mime: str, clients: list[ChatClient], *,
-                     language: Optional[str] = None, timeout: float = 30.0) -> str:
-    """Text spoken in ``audio``; raises TranscriptionUnavailable when no model can."""
+                     language: Optional[str] = None, timeout: float = 30.0,
+                     organization_id: Any = None) -> str:
+    """Text spoken in ``audio``; raises TranscriptionUnavailable when no model can.
+
+    A successful call is metered to ``organization_id`` when given.
+    """
     capable = [c for c in clients if _can_transcribe(c)]
     if not capable:
         raise TranscriptionUnavailable()
@@ -125,6 +129,10 @@ async def transcribe(audio: bytes, mime: str, clients: list[ChatClient], *,
         try:
             call = _gemini if client.protocol == "gemini" else _openai
             text = await call(client, audio, mime, language, timeout)
+            from app.services.tenancy import metering
+
+            metering.record_model_call(organization_id, metering.VOICE, client.label,
+                                       billed_to=metering.payer_of(client))
             return " ".join(text.split()).strip().strip('"')
         except ProviderError as exc:
             logger.warning(f"Transcription failed on {client.label}: {type(exc).__name__}")

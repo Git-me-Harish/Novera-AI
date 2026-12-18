@@ -231,6 +231,8 @@ def test_every_tenant_cache_key_is_under_a_swept_prefix():
     from app.services.embedding.embedding_service import embedding_service
     from app.services.generation import llm_service, starter_questions
     from app.services.generation.context_manager import ContextManager
+    from app.services.tenancy import settings_version
+    from app.services.tenancy.fairness import organization_slots
 
     org = uuid4()
     keys = [
@@ -240,6 +242,7 @@ def test_every_tenant_cache_key_is_under_a_swept_prefix():
         starter_questions._corpus_key(SimpleNamespace(organization_id=org, key=lambda: "scope"), [("d", 1)]),
         f"rl_sw:org:{org}:chat", f"rl_fw:org:{org}:upload:POST", f"org_day:{org}:chat:20261218",
         f"export:{org}:running", f"export:{org}:day:20261218",
+        organization_slots.key(org), settings_version.key(org),
     ]
     prefixes = [p.rstrip("*") for p in erasure.key_patterns(org)]
     for key in keys:
@@ -282,6 +285,9 @@ async def _seed_everywhere(tenant, uploads: Path, live: bool) -> dict:
                                          "operation": "process", "attempt": "0"})
         await client.xadd(q.DEAD_LETTER_STREAM_KEY, {"document_id": str(tenant.document.id),
                                                      "organization_id": str(org), "error": f"failed on {marker}"})
+        # A job on the organization's own stream (6h), waiting its turn.
+        await q.add_job(client, {"document_id": str(tenant.document.id), "organization_id": str(org),
+                                 "operation": "reprocess", "attempt": "0"})
         # A job queued before 6g.1 names only its document.
         await client.zadd(q.RETRY_ZSET_KEY, {json.dumps({"document_id": str(tenant.document.id),
                                                          "operation": "process", "attempt": "1"}): 9e12})
@@ -326,7 +332,7 @@ async def test_deleting_an_organization_leaves_nothing_behind(world, http, uploa
     assert removed["files_removed"] >= len(seeded["files"])
     assert removed["redis_keys_removed"] >= len(erasure.TENANT_KEY_PATTERNS)
     if live_redis:
-        assert removed["jobs_removed"] == 3
+        assert removed["jobs_removed"] == 4
 
     needles = [cobalt.marker, cobalt.email_domain, org]
     assert await _database_mentions(needles) == {}, "no row anywhere may mention the deleted organization"
@@ -349,6 +355,8 @@ async def test_deleting_an_organization_leaves_nothing_behind(world, http, uploa
             assert not [f for _, f in await client.xrange(stream) if org in json.dumps(f) or
                         cobalt.marker in json.dumps(f)]
         assert not [m for m in await client.zrange(q.RETRY_ZSET_KEY, 0, -1) if str(cobalt.document.id) in m]
+        assert not await client.exists(q.organization_stream(org))
+        assert not await client.sismember(q.ACTIVE_ORGANIZATIONS_KEY, org)
 
     logs = "\n".join(captured)
     assert cobalt.marker not in logs and cobalt.email_domain not in logs

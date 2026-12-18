@@ -60,6 +60,9 @@ class ModelSpec:
     # Set for models an organization configured itself: their endpoint is
     # re-checked and pinned on every call (see endpoint_policy.pin).
     untrusted_endpoint: bool = False
+    # Who pays for calls: "organization" when the organization's own API key
+    # is used, "platform" otherwise. Read by the usage meter.
+    billed_to: str = "platform"
 
     @property
     def label(self) -> str:

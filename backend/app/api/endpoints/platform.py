@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies.auth import require_platform
 from app.core.principal import Principal
+from app.db.row_security import system_scope
 from app.db.session import get_db
 from app.models.customization import OrganizationCustomization
 from app.models.organization import Organization
@@ -33,7 +34,7 @@ from app.models.user import User
 from app.services.platform import organizations as orgs
 from app.services.platform import staff
 from app.services.support import grants
-from app.services.tenancy import audit, invitations, lifecycle, quotas
+from app.services.tenancy import audit, invitations, lifecycle, metering, quotas
 from app.services.tenancy.audit import Action
 from app.services.tenancy.limits import OrgLimitOverrides, effective_limits, invalidate as invalidate_limits
 
@@ -85,6 +86,28 @@ def _slug(value: str) -> str:
 @router.get("/overview")
 async def overview(db: AsyncSession = Depends(get_db), principal: Principal = Depends(READ)):
     return {"totals": await orgs.totals(db)}
+
+
+# ── usage ───────────────────────────────────────────────────────────────────
+
+@router.get("/usage")
+async def usage_by_organization(
+    days: int = Query(30, ge=1, le=90),
+    db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(READ),
+):
+    """Model tokens, estimated cost and requests per organization, largest first."""
+    async with system_scope(db, orgs.COUNTS_ONLY):
+        ranked = await metering.ranking(db, days=days)
+    ids = [UUID(row["organization_id"]) for row in ranked["organizations"]]
+    names = dict((await db.execute(
+        select(Organization.id, Organization.display_name).where(Organization.id.in_(ids))
+    )).all()) if ids else {}
+    counts = await orgs.counts_by_organization(db, ids)
+    for row, org_id in zip(ranked["organizations"], ids):
+        row["display_name"] = names.get(org_id)
+        row["storage_bytes"] = counts[org_id]["storage_bytes"]
+    return ranked
 
 
 # ── organizations ───────────────────────────────────────────────────────────
@@ -288,6 +311,20 @@ async def delete_organization(
     return {"organization_id": str(organization_id), "removed": removed}
 
 
+@router.get("/organizations/{organization_id}/usage")
+async def get_organization_usage(
+    organization_id: UUID,
+    days: int = Query(30, ge=1, le=90),
+    db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(READ),
+):
+    """One organization's usage by feature and by day, with every estimated cost."""
+    org = await _organization(db, organization_id)
+    async with system_scope(db, orgs.COUNTS_ONLY):
+        consumption = await metering.summary(db, org.id, days=days, include_platform_cost=True)
+    return {"organization_id": str(org.id), "consumption": consumption}
+
+
 @router.get("/organizations/{organization_id}/rate-limits")
 async def get_rate_limits(
     organization_id: UUID,
@@ -315,7 +352,7 @@ async def set_rate_limits(
                               target_type="organization", target_id=org.id,
                               details={"rate_limits": {"from": before, "to": overrides}}, request=request)
     await db.commit()
-    invalidate_limits(org.id)
+    await invalidate_limits(org.id)
     return {"effective": effective_limits(org), "overrides": overrides}
 
 

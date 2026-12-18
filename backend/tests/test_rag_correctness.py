@@ -176,7 +176,7 @@ async def test_reranker_outage_does_not_filter_every_chunk(monkeypatch):
         return [_chunk(c, fused_score=0.011, similarity_score=0.62, semantic_score=0.62)
                 for c in ("a", "b", "c")]
 
-    async def fake_rerank(query, chunks, top_n):
+    async def fake_rerank(query, chunks, top_n, organization_id=None):
         return pipeline_module.reranking_service._fallback_ranking(chunks, top_n)
 
     monkeypatch.setattr(pipeline_module.hybrid_search_service,

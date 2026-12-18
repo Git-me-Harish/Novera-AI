@@ -1,4 +1,9 @@
-"""Redis Streams worker for document extraction, chunking and embedding."""
+"""Redis Streams worker for document extraction, chunking and embedding.
+
+Organizations take turns: each round takes at most one job from every
+organization with work waiting (see job_queue), then one from the shared
+stream that holds jobs queued before per-organization streams existed.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -19,29 +24,122 @@ from app.db.row_security import organization_of_document, organization_session, 
 from app.models.document import Document
 from app.models.organization import Organization
 from app.services.document_processing.job_queue import (
+    ACTIVE_ORGANIZATIONS_KEY,
     CONSUMER_GROUP,
     DEAD_LETTER_STREAM_KEY,
     METRICS_PREFIX,
     RETRY_ZSET_KEY,
     STREAM_KEY,
+    add_job,
+    organization_stream,
 )
 from app.services.document_processing.processor import document_processor
+from app.services.tenancy import metering
 
 
 CONSUMER_NAME = os.getenv("DOCUMENT_WORKER_NAME", f"worker-{os.getpid()}")
+# A job left pending this long by a crashed worker is taken over.
+RECLAIM_IDLE_MS = 60_000
+IDLE_SLEEP_SECONDS = 1.0
+
+# Retire an organization whose stream is empty, atomically against add_job.
+# Finished jobs are deleted from organization streams, so an empty stream
+# also has nothing pending.
+_RETIRE = """
+if redis.call('XLEN', KEYS[1]) == 0 then
+  redis.call('SREM', KEYS[2], ARGV[1])
+  redis.call('DEL', KEYS[1])
+  return 1
+end
+return 0
+"""
 
 
-async def _ensure_group(client) -> None:
+async def _ensure_group(client, stream: str = STREAM_KEY, *, create_stream: bool = True) -> None:
     try:
         await client.xgroup_create(
-            name=STREAM_KEY,
+            name=stream,
             groupname=CONSUMER_GROUP,
             id="0",
-            mkstream=True,
+            mkstream=create_stream,
         )
     except Exception as exc:
         if "BUSYGROUP" not in str(exc):
             raise
+
+
+async def _done(client, stream: str, message_id: str) -> None:
+    """Acknowledge a finished job; organization streams also drop it."""
+    await client.xack(stream, CONSUMER_GROUP, message_id)
+    if stream != STREAM_KEY:
+        await client.xdel(stream, message_id)
+
+
+async def _next_job(client, stream: str):
+    """(message id, fields) of the next job on ``stream``, or None.
+
+    A job a crashed worker left pending comes first. Organization streams
+    are created by add_job without a group; the group is added on first read.
+    """
+    for _ in range(2):
+        try:
+            reclaimed = await client.xautoclaim(
+                stream, CONSUMER_GROUP, CONSUMER_NAME,
+                min_idle_time=RECLAIM_IDLE_MS, start_id="0-0", count=1,
+            )
+            if reclaimed[1]:
+                return reclaimed[1][0]
+            messages = await client.xreadgroup(CONSUMER_GROUP, CONSUMER_NAME, {stream: ">"}, count=1)
+            for _, entries in messages or []:
+                for entry in entries:
+                    return entry
+            return None
+        except Exception as exc:
+            if "NOGROUP" not in str(exc):
+                raise
+            try:
+                await _ensure_group(client, stream, create_stream=False)
+            except Exception:
+                return None  # the stream was retired meanwhile: nothing to do
+    return None
+
+
+_last_served: str | None = None
+
+
+async def _serve_round(client) -> bool:
+    """One job from each organization with work waiting, in turn; True if any ran."""
+    global _last_served
+    waiting = sorted(await client.smembers(ACTIVE_ORGANIZATIONS_KEY))
+    if not waiting:
+        return False
+    if _last_served in waiting:
+        # Start after the organization served last, so a round cut short by
+        # a long job does not favour the organizations at the front.
+        at = waiting.index(_last_served) + 1
+        waiting = waiting[at:] + waiting[:at]
+    worked = False
+    for organization_id in waiting:
+        stream = organization_stream(organization_id)
+        job = await _next_job(client, stream)
+        if job is None:
+            await client.eval(_RETIRE, 2, stream, ACTIVE_ORGANIZATIONS_KEY, organization_id)
+            continue
+        message_id, fields = job
+        await _process_message(client, message_id, fields, stream)
+        _last_served = organization_id
+        worked = True
+    return worked
+
+
+async def _serve_shared(client) -> bool:
+    """One job from the shared stream of jobs queued before the upgrade."""
+    job = await _next_job(client, STREAM_KEY)
+    if job is None:
+        return False
+    message_id, fields = job
+    await _process_message(client, message_id, fields, STREAM_KEY)
+    return True
 
 
 SUSPENDED = "organization is suspended"
@@ -72,7 +170,8 @@ async def _refusal(document_id: UUID, fields: dict[str, str]) -> str | None:
     return None
 
 
-async def _process_message(client, message_id: str, fields: dict[str, str]) -> None:
+async def _process_message(client, message_id: str, fields: dict[str, str],
+                           stream: str = STREAM_KEY) -> None:
     document_id = UUID(fields["document_id"])
     operation = fields.get("operation", "process")
     logger.info("Processing document job {}: {} ({})", message_id, document_id, operation)
@@ -85,7 +184,7 @@ async def _process_message(client, message_id: str, fields: dict[str, str]) -> N
                 await db.execute(update(Document).where(Document.id == document_id)
                                  .values(status="failed", processing_error=SUSPENDED_MESSAGE))
                 await db.commit()
-        await client.xack(STREAM_KEY, CONSUMER_GROUP, message_id)
+        await _done(client, stream, message_id)
         await client.incr(f"{METRICS_PREFIX}dropped")
         logger.warning("Document job {} dropped: {}", message_id, refusal)
         return
@@ -102,7 +201,7 @@ async def _process_message(client, message_id: str, fields: dict[str, str]) -> N
                 # A worker can crash after committing and before XACK. Treat a
                 # completed document as an idempotent success on redelivery.
                 if document.status == "completed":
-                    await client.xack(STREAM_KEY, CONSUMER_GROUP, message_id)
+                    await _done(client, stream, message_id)
                     await client.incr(f"{METRICS_PREFIX}succeeded")
                     return
                 await document_processor.process_document(
@@ -126,7 +225,7 @@ async def _process_message(client, message_id: str, fields: dict[str, str]) -> N
         if isinstance(exc, ExtractionError):
             # The file itself is unreadable (corrupt, encrypted, scanned with
             # no OCR): retrying repeats expensive work and cannot succeed.
-            await client.xack(STREAM_KEY, CONSUMER_GROUP, message_id)
+            await _done(client, stream, message_id)
             logger.warning("Document {} rejected: {}", document_id, exc)
             return
         if attempt >= settings.document_queue_max_attempts:
@@ -141,7 +240,7 @@ async def _process_message(client, message_id: str, fields: dict[str, str]) -> N
                 maxlen=10_000,
                 approximate=True,
             )
-            await client.xack(STREAM_KEY, CONSUMER_GROUP, message_id)
+            await _done(client, stream, message_id)
             await client.incr(f"{METRICS_PREFIX}dead_lettered")
             logger.error(
                 "Document job moved to dead letter after {} attempts: {}",
@@ -157,7 +256,7 @@ async def _process_message(client, message_id: str, fields: dict[str, str]) -> N
         retry_at = time.time() + delay
         retry_payload = {**fields, "attempt": str(attempt)}
         await client.zadd(RETRY_ZSET_KEY, {json.dumps(retry_payload, sort_keys=True): retry_at})
-        await client.xack(STREAM_KEY, CONSUMER_GROUP, message_id)
+        await _done(client, stream, message_id)
         await client.incr(f"{METRICS_PREFIX}retried")
         logger.warning(
             "Document job scheduled for retry {} in {}s (attempt {}/{}): {}",
@@ -169,7 +268,7 @@ async def _process_message(client, message_id: str, fields: dict[str, str]) -> N
         )
         return
 
-    await client.xack(STREAM_KEY, CONSUMER_GROUP, message_id)
+    await _done(client, stream, message_id)
     await client.incr(f"{METRICS_PREFIX}succeeded")
     logger.info("Document job acknowledged: {}", message_id)
 
@@ -177,10 +276,7 @@ async def _process_message(client, message_id: str, fields: dict[str, str]) -> N
 async def _drain_due_retries(client) -> None:
     due = await client.zrangebyscore(RETRY_ZSET_KEY, "-inf", time.time(), start=0, num=10)
     for raw_payload in due:
-        try:
-            await client.xadd(STREAM_KEY, json.loads(raw_payload), maxlen=100_000, approximate=True)
-        except Exception:
-            raise
+        await add_job(client, json.loads(raw_payload))
         # Enqueue before removal: a worker crash can duplicate a retry, but
         # cannot lose it. Document processing is idempotent for completed jobs.
         await client.zrem(RETRY_ZSET_KEY, raw_payload)
@@ -237,29 +333,13 @@ async def run() -> None:
         while True:
             await _purge_deleted_conversations()
             await _drain_due_retries(client)
-            # Recover jobs left pending by a crashed worker, then consume new jobs.
-            reclaimed = await client.xautoclaim(
-                STREAM_KEY,
-                CONSUMER_GROUP,
-                CONSUMER_NAME,
-                min_idle_time=60_000,
-                start_id="0-0",
-                count=10,
-            )
-            for message_id, fields in reclaimed[1]:
-                await _process_message(client, message_id, fields)
-
-            messages = await client.xreadgroup(
-                CONSUMER_GROUP,
-                CONSUMER_NAME,
-                {STREAM_KEY: ">"},
-                count=1,
-                block=5_000,
-            )
-            for _, entries in messages or []:
-                for message_id, fields in entries:
-                    await _process_message(client, message_id, fields)
+            await metering.flush_if_due()
+            worked = await _serve_round(client)
+            worked = await _serve_shared(client) or worked
+            if not worked:
+                await asyncio.sleep(IDLE_SLEEP_SECONDS)
     finally:
+        await metering.flush()
         await client.aclose()
 
 

@@ -5,6 +5,9 @@ LLM_PRICING as JSON keyed by "provider:model", in USD per million tokens:
 
     {"openai:gpt-4.1-mini": {"input": 0.40, "output": 1.60, "cached_input": 0.10}}
 
+Models billed per call rather than per token (rerankers) take "per_call", in
+USD per call: {"cohere:rerank-v3.5": {"per_call": 0.002}}.
+
 Unknown models return None, so reports show "unknown" instead of a made-up
 number.
 """
@@ -46,3 +49,13 @@ def estimate_cost(model_label: Optional[str], usage: dict) -> Optional[float]:
         + cached * cached_price
         + completion * float(price.get("output", 0.0))
     ) / 1_000_000
+
+
+def estimate_call_cost(model_label: Optional[str]) -> Optional[float]:
+    """USD cost of one call of a per-call priced model, or None when unpriced."""
+    if not model_label:
+        return None
+    price = _price_table(settings.llm_pricing).get(model_label)
+    if not price or "per_call" not in price:
+        return None
+    return float(price["per_call"])

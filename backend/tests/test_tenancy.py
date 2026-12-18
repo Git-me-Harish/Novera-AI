@@ -506,7 +506,7 @@ async def test_per_organization_rate_limit_is_isolated(world, http):
     response = await http.put(f"{API}/platform/organizations/{world.org.id}/rate-limits", headers=_token(world.root),
                               json={"api_per_minute": 3})
     assert response.json()["effective"]["api_per_minute"] == 3
-    limits.invalidate(world.org.id)
+    await limits.invalidate(world.org.id)
     codes = [(await http.get(f"{API}/organization/usage", headers=_token(u))).status_code
              for u in (world.admin, world.admin, world.admin)]
     assert codes == [200, 200, 200], codes

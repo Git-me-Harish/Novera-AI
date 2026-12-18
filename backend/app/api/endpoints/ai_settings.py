@@ -186,7 +186,7 @@ async def update_ai_settings(
                           "allow_platform_fallback": tenant.allow_platform_fallback},
                  request=request)
     await db.commit()
-    registry.invalidate_tenant(org.id)
+    await registry.invalidate_tenant(org.id)
     logger.info(
         f"AI settings updated: org={org.id} by user={user.id} "
         f"chat={chat.provider + ':' + chat.model if chat else 'platform'}"
@@ -207,7 +207,7 @@ async def reset_ai_settings(
     audit.record(db, Action.AI_SETTINGS_RESET, actor=user, organization_id=org.id,
                  target_type="organization", target_id=org.id, request=request)
     await db.commit()
-    registry.invalidate_tenant(org.id)
+    await registry.invalidate_tenant(org.id)
     logger.info(f"AI settings reset to platform defaults: org={org.id} by user={user.id}")
     await db.refresh(org)
     return _public_view(org)

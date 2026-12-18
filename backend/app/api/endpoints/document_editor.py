@@ -509,7 +509,8 @@ async def generate_chunk_title(
             chunk_type=chunk.chunk_type,
             section_title=chunk.section_title,
             page_numbers=chunk.page_numbers,
-            chunk_index=chunk.chunk_index
+            chunk_index=chunk.chunk_index,
+            organization_id=admin.organization_id,
         )
         
         # Update chunk
@@ -577,7 +578,8 @@ async def generate_all_titles(
                 chunk_type=chunk.chunk_type,
                 section_title=chunk.section_title,
                 page_numbers=chunk.page_numbers,
-                chunk_index=chunk.chunk_index
+                chunk_index=chunk.chunk_index,
+                organization_id=admin.organization_id,
             )
             
             await db.execute(

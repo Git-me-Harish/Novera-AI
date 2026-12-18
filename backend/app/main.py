@@ -15,6 +15,7 @@ FIXES APPLIED:
 """
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -113,9 +114,20 @@ async def lifespan(app: FastAPI):
         logger.error(f"❌ Startup failed: {e}")
         raise
 
+    # The usage meter writes its counts every few seconds and once more at shutdown.
+    from app.services.tenancy import metering
+
+    meter_stop = asyncio.Event()
+    meter_task = asyncio.create_task(metering.run_flusher(meter_stop))
+
     yield  # ← app runs here
 
     logger.info("🛑 Shutting down...")
+    meter_stop.set()
+    try:
+        await asyncio.wait_for(meter_task, timeout=10)
+    except Exception as e:
+        logger.warning(f"Usage meter did not flush at shutdown: {type(e).__name__}")
     try:
         await redis_manager.close()
         from app.services.ai import http as ai_http

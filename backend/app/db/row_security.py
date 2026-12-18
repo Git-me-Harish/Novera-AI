@@ -54,6 +54,7 @@ ORGANIZATION_TABLES = (
     "knowledge_groups",
     "knowledge_group_members",
     "knowledge_base_grants",
+    "usage_daily",
 )
 # Tables without an organization column, filtered through their document.
 DOCUMENT_TABLES = ("chunk_edit_history",)

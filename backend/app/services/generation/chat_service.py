@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.retrieval.pipeline import retrieval_pipeline
 from app.services.generation.llm_service import llm_service
+from app.services.tenancy import metering
 from app.services.generation.guardrails import guardrails_service
 from app.services.generation.conversation_manager import (
     ConversationStoreProtocol,
@@ -611,7 +612,7 @@ class ChatService:
         async def _complete(prompt: str, timeout: float) -> Optional[str]:
             response = await llm_service.complete(
                 prompt, chain=utility_chain(organization_id), temperature=0.0, max_tokens=600,
-                json_mode=True, timeout=timeout,
+                json_mode=True, timeout=timeout, purpose=metering.ANSWERS,
             )
             if response is not None:
                 result["verifier_usage"] = response.usage.as_dict()

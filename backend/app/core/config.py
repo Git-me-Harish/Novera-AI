@@ -283,6 +283,14 @@ class Settings(BaseSettings):
     org_rate_limit_upload_per_minute: int = Field(default=60, ge=1)
     org_rate_limit_api_per_minute: int = Field(default=3000, ge=1)
     org_chat_messages_per_day: int = Field(default=0, ge=0)  # 0 = unlimited
+    # Answers one organization may have in preparation at the same moment,
+    # across every server, so one busy organization cannot take every
+    # model slot from the others.
+    org_chat_concurrent: int = Field(default=10, ge=1, le=10_000)
+    # When the rate limiter cannot reach Redis, refuse the costly requests
+    # (chat, uploads, voice, export) with 503 instead of running them with no
+    # limit. Unset means: on outside development and tests.
+    rate_limit_fail_closed: Optional[bool] = None
     # Number of reverse proxies in front of the API. X-Forwarded-For is only
     # trusted for that many hops; 0 means use the socket peer address, so a
     # client cannot evade IP rate limits by sending its own header.
@@ -310,6 +318,12 @@ class Settings(BaseSettings):
         default="http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:5173"
     )
     cors_allow_credentials: bool = True
+
+    @property
+    def limiter_fails_closed(self) -> bool:
+        if self.rate_limit_fail_closed is not None:
+            return self.rate_limit_fail_closed
+        return self.environment.lower() not in {"development", "local", "docker", "test", "testing"}
 
     @property
     def refresh_cookie_is_secure(self) -> bool:

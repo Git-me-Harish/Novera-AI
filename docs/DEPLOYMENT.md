@@ -100,6 +100,9 @@ storage (S3/R2) removes both limits: the worker then becomes its own service
 - Try voice input in the browser.
 - As the owner, download **Administration → Your data** and open the ZIP:
   `manifest.json` lists the uploaded PDF.
+- A minute after asking the question, `GET /api/v1/organization/usage`
+  (as the owner) shows it under `consumption`: one chat request and the
+  answer's tokens.
 
 ### Platform accounts and the console
 
@@ -335,6 +338,41 @@ cd /app && alembic downgrade 20261214_hashed_tokens
   suspended (that document is marked failed, so it can be reprocessed
   after reactivation). Dropped jobs are counted under `dropped` in the
   detailed health check.
+
+### Fairness and usage
+
+- **Usage meter.** Every model call (answers, titles and suggestions,
+  embeddings, reranking, voice) and every API request is counted per
+  organization, per day, in `usage_daily`, with tokens and an estimated
+  cost. Counts are written every 15 seconds and when a process stops; a
+  crash loses at most those seconds. Costs come from `LLM_PRICING` (USD per
+  million tokens, or `per_call` for rerankers); calls of a model with no
+  price are counted as unpriced instead of guessed. Embedding tokens are
+  estimated at four characters each, because not every provider reports them.
+- **Who sees what.** An organization's Owners and Admins see requests and
+  tokens by feature, and the estimated cost only of calls made with their
+  own AI key. Platform staff see everything for every organization
+  (`/api/v1/platform/usage` and each organization's `/usage`).
+- **Answers in preparation.** One organization may have at most
+  `ORG_CHAT_CONCURRENT` (default 10) answers being prepared at once, across
+  every server; the next gets 429 with `Retry-After: 5`. Staff can set a
+  different number for one organization (`chat_concurrent` in its rate
+  limits).
+- **Turns.** When model calls queue inside a server, a freed slot goes to
+  the next organization in turn, so one organization's burst delays
+  another's question by at most the calls already running. The document
+  worker likewise takes one job from each organization with work waiting
+  (`novera:document-processing:org:<org>` streams), so a large upload does
+  not hold up another organization's file. Jobs queued before this release
+  stay on the shared stream and are still processed.
+- **When Redis is down.** Chat, uploads, voice and export are refused with
+  503 "try again in a moment" until the limiter can reach Redis again (it
+  retries every 10 seconds); everything else keeps working. This is on by
+  default outside development (`RATE_LIMIT_FAIL_CLOSED`; set `false` only
+  to trade the limits for availability).
+- **Settings changes** (AI settings, rate limits, suspension) reach every
+  process at once through a change counter in Redis
+  (`org_cfg:<org>:version`), instead of after the 60-second cache.
 
 ### Stored files
 

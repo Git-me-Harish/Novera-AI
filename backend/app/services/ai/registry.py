@@ -174,20 +174,28 @@ class ChatChain:
 
 
 _TENANT_CACHE_SECONDS = 60.0
-_tenant_cache: dict[str, tuple[float, Optional[TenantAISettings]]] = {}
+# organization id -> (cached at, change counter, settings); see settings_version.
+_tenant_cache: dict[str, tuple[float, Optional[str], Optional[TenantAISettings]]] = {}
 
 
-def invalidate_tenant(organization_id: UUID | str) -> None:
+async def invalidate_tenant(organization_id: UUID | str) -> None:
+    """Drop this process's entry and tell every other process."""
+    from app.services.tenancy import settings_version
+
     _tenant_cache.pop(str(organization_id), None)
+    await settings_version.bump(organization_id)
 
 
 async def load_tenant_settings(db, organization_id: UUID | str | None) -> Optional[TenantAISettings]:
     if organization_id is None or db is None:
         return None
+    from app.services.tenancy import settings_version
+
     key = str(organization_id)
+    version = await settings_version.current(key)
     cached = _tenant_cache.get(key)
-    if cached and time.monotonic() - cached[0] < _TENANT_CACHE_SECONDS:
-        return cached[1]
+    if cached and cached[1] == version and time.monotonic() - cached[0] < _TENANT_CACHE_SECONDS:
+        return cached[2]
     from sqlalchemy import select
 
     from app.models.organization import Organization
@@ -201,7 +209,7 @@ async def load_tenant_settings(db, organization_id: UUID | str | None) -> Option
             tenant = TenantAISettings.model_validate(raw["ai"])
         except Exception as exc:
             logger.error(f"Ignoring invalid AI settings for organization: {type(exc).__name__}")
-    _tenant_cache[key] = (time.monotonic(), tenant)
+    _tenant_cache[key] = (time.monotonic(), version, tenant)
     return tenant
 
 
@@ -216,10 +224,11 @@ def build_chain(tenant: Optional[TenantAISettings],
     source = "platform"
     if tenant and tenant.chat:
         chat = tenant.chat
-        api_key = decrypt_secret(chat.api_key_encrypted) or settings.credential_for(chat.provider)
+        own_key = decrypt_secret(chat.api_key_encrypted)
+        api_key = own_key or settings.credential_for(chat.provider)
         clients.append(build_chat_client(ModelSpec(
             chat.provider, chat.model, api_key, chat.base_url, tuple(sorted(chat.options.items())),
-            untrusted_endpoint=True,
+            untrusted_endpoint=True, billed_to="organization" if own_key else "platform",
         )))
         source = "tenant"
     if not clients or (tenant and tenant.allow_platform_fallback):

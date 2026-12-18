@@ -263,6 +263,8 @@ ROUTE_POLICIES: dict[str, RoutePolicy] = {
     # ── platform console (Novera's staff) ───────────────────────────────────
     f"GET {V1}/platform/overview": _platform("platform.tenants.read"),
     f"GET {V1}/platform/organizations": _platform("platform.tenants.read"),
+    f"GET {V1}/platform/usage": _platform("platform.tenants.read"),
+    f"GET {V1}/platform/organizations/{{organization_id}}/usage": _platform("platform.tenants.read"),
     f"POST {V1}/platform/organizations": _platform("platform.tenants.manage"),
     f"GET {V1}/platform/organizations/{{organization_id}}": _platform("platform.tenants.read"),
     f"PATCH {V1}/platform/organizations/{{organization_id}}": _platform("platform.tenants.manage"),

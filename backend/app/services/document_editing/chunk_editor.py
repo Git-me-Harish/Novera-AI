@@ -124,7 +124,8 @@ class ChunkEditorService:
                 chunk_embedding_text_for(
                     {**_chunk_fields(chunk), "content": new_content.strip()},
                     document.filename if document else None,
-                )
+                ),
+                organization_id=organization_id,
             )
             
             # Update chunk
@@ -248,7 +249,8 @@ class ChunkEditorService:
             # Regenerate embedding for original content
             document = await db.get(Document, chunk.document_id)
             new_embedding = await embedding_service.generate_embedding(
-                chunk_embedding_text_for(_chunk_fields(chunk), document.filename if document else None)
+                chunk_embedding_text_for(_chunk_fields(chunk), document.filename if document else None),
+                organization_id=organization_id,
             )
             chunk.embedding = new_embedding
             chunk.embedding_provider = embedding_service.provider

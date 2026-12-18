@@ -305,7 +305,8 @@ class RetrievalPipeline:
         if should_rerank:
             # Scoring all candidates costs the same single rerank call and
             # gives every later decision (floor, rescue, confidence) a score.
-            scored = await reranking_service.rerank(query=query, chunks=search_results, top_n=len(search_results))
+            scored = await reranking_service.rerank(query=query, chunks=search_results, top_n=len(search_results),
+                                                    organization_id=scope.organization_id)
         else:
             scored = [{**chunk, "rerank_degraded": True} for chunk in search_results]
         rerank_degraded = not scored or any(chunk.get("rerank_degraded") for chunk in scored)
@@ -653,7 +654,8 @@ class RetrievalPipeline:
         # Same evidence rules as the main path: rerank everything, then floor,
         # de-duplicate and budget.
         if self.rerank_enabled and len(search_results) >= 2:
-            scored = await reranking_service.rerank(query=query, chunks=search_results, top_n=len(search_results))
+            scored = await reranking_service.rerank(query=query, chunks=search_results, top_n=len(search_results),
+                                                    organization_id=scope.organization_id)
         else:
             scored = [{**chunk, "rerank_degraded": True} for chunk in search_results]
         reranked_results = select_evidence(
